@@ -1,14 +1,13 @@
 import streamlit as st
 import feedparser
-import google.generativeai as genai
 import urllib.parse
 import yfinance as yf
 import plotly.graph_objects as go
 
 # 1. 페이지 기본 설정
-st.set_page_config(page_title="MacroPulse AI | 공공데이터·글로벌 차트", page_icon="📊", layout="wide")
+st.set_page_config(page_title="MacroPulse AI | 주요 지표·공공데이터·글로벌 차트", page_icon="📊", layout="wide")
 
-# 2. 로그인 화면
+# 2. 로그인 화면 (APP_USER / APP_PASSWORD 기반)
 if "logged_in" not in st.session_state:
     st.session_state["logged_in"] = False
 
@@ -18,7 +17,7 @@ def show_login():
     with center:
         with st.container(border=True):
             st.title("📊 MacroPulse AI")
-            st.caption("공공기관(한국은행·통계청·금감원) 브리핑 & 전 세계 기업 통합 차트")
+            st.caption("글로벌 주요 경제 수치 · 공공기관/언론 브리핑 · 전 세계 차트")
             st.divider()
             user_id = st.text_input("아이디", placeholder="user")
             user_pw = st.text_input("비밀번호", type="password", placeholder="1234")
@@ -36,17 +35,17 @@ if not st.session_state["logged_in"]:
     show_login()
     st.stop()
 
-# 3. 상단 헤더 & 로그아웃 (티커 바 제거)
+# 3. 상단 헤더 & 로그아웃
 head_left, head_right = st.columns([4, 1], vertical_alignment="center")
 with head_left:
     st.title("📊 MacroPulse AI")
-    st.caption("공공데이터 기반 AI 시장 브리핑 & 글로벌 전 종목 차트 (투자 권유 아님 · 참고용 정보)")
+    st.caption("핵심 거시·시장 수치 해설 · 공공기관/주요 언론 브리핑 · 전 세계 기업 통합 차트 (참고용 정보 · 투자 권유 아님)")
 with head_right:
     if st.button("로그아웃", use_container_width=True):
         st.session_state["logged_in"] = False
         st.rerun()
 
-# 4. 데이터 수집 함수들
+# 4. 시장 데이터 수집 함수
 @st.cache_data(ttl=180)
 def get_market_data(ticker, period="3mo"):
     try:
@@ -61,107 +60,107 @@ def get_market_data(ticker, period="3mo"):
         pass
     return None, 0, 0, None
 
-# 공공기관별 안전 이미지 (Unsplash 무료 상업적 라이선스 이미지)
+# ==========================================
+# [구역 1] 상단: 주요 수치 및 해설 (API 키 없이 모두 표시)
+# ==========================================
+st.subheader("📌 주요 경제 · 시장 핵심 수치 및 해설")
+
+# (표시 이름, 티커, 단위/포맷, 쉬운 설명)
+key_indicators = [
+    ("코스피 (KOSPI)", "^KS11", "pt", "국내 유가증권시장 대표 지수. 한국 대형 상장기업 전반의 체력을 보여줍니다."),
+    ("코스닥 (KOSDAQ)", "^KQ11", "pt", "국내 중소·벤처·기술주 중심 지수. 성장주 투자 심리에 민감합니다."),
+    ("나스닥 (NASDAQ)", "^IXIC", "pt", "미국 빅테크·기술주 중심 지수. 글로벌 AI·반도체 흐름의 선행 지표입니다."),
+    ("S&P 500", "^GSPC", "pt", "미국 대표 500대 기업 지수. 전 세계 자산 시장의 기준점 역할을 합니다."),
+    ("원/달러 환율", "KRW=X", "원", "1달러당 원화 가치. 상승 시 수출 기업에 우호적이나 외국인 자금 이탈·물가 상승 부담이 커집니다."),
+    ("미국 10년물 국채금리", "^TNX", "%", "글로벌 시장금리의 기준. 오르면 주식(특히 기술주) 할인율 부담이 커지고 달러 강세로 이어지기 쉽습니다."),
+    ("WTI 국제유가", "CL=F", "$", "글로벌 원유 가격 기준. 급등하면 에너지·운송 비용과 소비자물가(인플레이션)를 자극합니다."),
+    ("국제 금 선물 (Gold)", "GC=F", "$", "대표 안전자산. 실질금리 하락, 지정학적 불안, 달러 약세 국면에서 강세를 보입니다."),
+    ("달러 인덱스 (DXY)", "DX-Y.NYB", "pt", "주요 6개국 통화 대비 달러 가치. 높을수록 신흥국 증시와 원자재 가격에 부담이 됩니다."),
+    ("변동성 지수 (VIX)", "^VIX", "pt", "일명 '공포지수'. 20 이하이면 안정, 30 이상이면 시장 불안과 급등락 가능성을 시사합니다."),
+]
+
+# 5열 × 2줄 그리드로 깔끔하게 표시
+for row_start in range(0, len(key_indicators), 5):
+    cols = st.columns(5)
+    for col, (name, ticker, unit, desc) in zip(cols, key_indicators[row_start:row_start+5]):
+        curr, diff, pct, _ = get_market_data(ticker, period="5d")
+        with col:
+            with st.container(border=True):
+                if curr is not None:
+                    val_str = f"{curr:,.2f}{unit}" if unit in ["%", "$", "원"] else f"{curr:,.2f}"
+                    st.metric(label=name, value=val_str, delta=f"{pct:+.2f}%")
+                else:
+                    st.metric(label=name, value="-", delta="수신 지연")
+                st.caption(desc)
+
+with st.expander("📖 주요 거시경제 수치 한눈에 읽기 (금리 · 물가 · 환율 · 성장률 해설)", expanded=False):
+    st.markdown("""
+    * **기준금리 (한국은행 / 미국 연준):** 중앙은행이 시중 은행에 적용하는 정책금리. 금리를 올리면 물가 안정·달러/원화 가치 방어에 도움이 되지만, 대출 이자 부담이 늘어 증시·부동산에는 부담이 됩니다.
+    * **소비자물가지수 (CPI / 통계청·국가데이터처):** 가계가 소비하는 상품·서비스의 가격 변동을 나타낸 지표. 예상치보다 높게 나오면 금리 인하가 늦어질 수 있어 시장이 민감하게 반응합니다.
+    * **고용·실업률 (통계청 / 미국 노동부):** 경기 과열 또는 침체 여부를 판단하는 핵심 지표. 너무 뜨거우면 물가 압력이 커지고, 급격히 악화되면 경기 침체 우려가 부각됩니다.
+    * **장단기 금리차 (미국 10년물 - 2년물):** 장기금리가 단기금리보다 낮아지는 역전 현상 이후 정상화되는 시기는 전통적으로 경기 둔화 여부를 점검하는 중요한 신호로 활용됩니다.
+    * **기업 공시·실적 (금융감독원 DART / 미국 SEC):** 상장기업의 매출·영업이익·유상증자·지분 변동 등 펀더멘털을 확인하는 가장 정확한 1차 자료입니다.
+    """)
+
+st.divider()
+
+# ==========================================
+# [구역 2] 중간: 발간지 · 공공기관(한국은행·통계청·금감원) & 여러 신문사 브리핑
+# ==========================================
+st.subheader("🏛️ 발간지 · 공공기관 · 주요 신문사 브리핑 (원문 이동형)")
+
 IMG_MAP = {
     "한국은행": "https://images.unsplash.com/photo-1541354329998-f4d9a9f9297f?w=400&q=80",
-    "통계청·국가데이터처": "https://images.unsplash.com/photo-1551288049-bebda4e38f71?w=400&q=80",
+    "통계청": "https://images.unsplash.com/photo-1551288049-bebda4e38f71?w=400&q=80",
     "금융감독원": "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?w=400&q=80",
-    "종합 경제·정책": "https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3?w=400&q=80",
+    "신문사": "https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3?w=400&q=80",
 }
 
 @st.cache_data(ttl=300)
-def fetch_public_news(query, default_img, count=6):
+def fetch_safe_news(query, default_img, count=6):
     encoded = urllib.parse.quote(query)
     url = f"https://news.google.com/rss/search?q={encoded}&hl=ko&gl=KR&ceid=KR:ko"
     feed = feedparser.parse(url)
     items = []
     seen = set()
     for entry in feed.entries:
-        raw_title = entry.title
-        parts = raw_title.rsplit(" - ", 1)
+        parts = entry.title.rsplit(" - ", 1)
         title = parts[0].strip()
-        source = parts[1].strip() if len(parts) > 1 else "공공·언론 원문"
+        source = parts[1].strip() if len(parts) > 1 else "원문 출처"
         if title in seen:
             continue
         seen.add(title)
-        pub = entry.get("published", "")[:16]
         items.append({
             "title": title,
             "source": source,
             "link": entry.link,
-            "published": pub,
+            "published": entry.get("published", "")[:16],
             "image": default_img
         })
         if len(items) >= count:
             break
     return items
 
-def run_ai_public_analysis(category_name, news_items):
-    api_key = st.secrets.get("GEMINI_API_KEY", "")
-    if not api_key:
-        return "⚠️ Streamlit 설정(Secrets)에 `GEMINI_API_KEY`를 등록하면 자동 AI 분석이 활성화됩니다."
-    genai.configure(api_key=api_key)
-    model = genai.GenerativeModel("gemini-2.5-flash")
-    titles = "\n".join([f"- {n['title']}" for n in news_items[:6]])
-    prompt = f"""
-너는 거시경제 및 공공데이터 분석 AI야. 아래 [{category_name}] 관련 최신 발표·보도자료 헤드라인을 종합해서 시장에 미치는 영향을 분석해 줘.
-(특정 종목 매수/매도 추천은 절대 금지)
-
-[자료 목록]
-{titles}
-
-[출력 형식]
-1. **핵심 키워드 3개:** (#키워드)
-2. **정책·지표 핵심 요약:** 2줄
-3. **시장 영향도:** 긍정 / 부정 / 중립 (이유 1줄)
-4. **체크할 섹터 및 지표:** 금리·환율·물가·관련 산업 1~2줄
-"""
-    return model.generate_content(prompt).text
-
-# 5. 상단 핵심 시장 지표 전광판 (5개)
-indices = [
-    ("코스피", "^KS11"),
-    ("코스닥", "^KQ11"),
-    ("나스닥", "^IXIC"),
-    ("S&P 500", "^GSPC"),
-    ("원/달러 환율", "KRW=X"),
-]
-metric_cols = st.columns(len(indices))
-for col, (name, ticker) in zip(metric_cols, indices):
-    curr, _, pct, _ = get_market_data(ticker, period="5d")
-    with col:
-        with st.container(border=True):
-            if curr is not None:
-                st.metric(label=name, value=f"{curr:,.2f}", delta=f"{pct:+.2f}%")
-            else:
-                st.metric(label=name, value="-", delta="로딩 실패")
-
-st.divider()
-
-# 6. 공공기관 소식 & 이미지 브리핑 (한국은행 · 통계청 · 금감원)
-st.subheader("🏛️ 공공기관 공식 발표 · 경제 브리핑")
-
-tab_bok, tab_kostat, tab_fss, tab_all = st.tabs([
+tab_bok, tab_kostat, tab_fss, tab_press = st.tabs([
     "🏦 한국은행",
-    "📊 통계청(국가데이터처)",
+    "📊 통계청 (국가데이터처)",
     "🛡️ 금융감독원",
-    "🌐 종합 경제·정책"
+    "📰 여러 신문사 (경제·증시)"
 ])
 
-public_categories = [
-    (tab_bok, "한국은행", "한국은행 기준금리 통화신용정책 보도자료", IMG_MAP["한국은행"]),
-    (tab_kostat, "통계청·국가데이터처", "통계청 OR 국가데이터처 소비자물가 고용 산업활동동향", IMG_MAP["통계청·국가데이터처"]),
-    (tab_fss, "금융감독원", "금융감독원 보도자료 공시 증시 금융안정", IMG_MAP["금융감독원"]),
-    (tab_all, "종합 경제·정책", "기획재정부 경제정책방향 한국은행 금감원 발표", IMG_MAP["종합 경제·정책"]),
+feed_configs = [
+    (tab_bok, "한국은행 기준금리 통화신용정책 경제전망 보도자료", IMG_MAP["한국은행"]),
+    (tab_kostat, "통계청 OR 국가데이터처 소비자물가 고용동향 산업활동동향", IMG_MAP["통계청"]),
+    (tab_fss, "금융감독원 보도자료 공시 가계부채 증시안정", IMG_MAP["금융감독원"]),
+    (tab_press, "한국경제 OR 매일경제 OR 서울경제 OR 연합뉴스 경제 증시 금리 환율", IMG_MAP["신문사"]),
 ]
 
-for tab, cat_name, query, img_url in public_categories:
+for tab, query, img_url in feed_configs:
     with tab:
-        news_list = fetch_public_news(query, img_url, count=6)
-        if st.button(f"🤖 [{cat_name}] AI 핵심 영향 분석 보기", key=f"ai_{cat_name}", type="primary", use_container_width=True):
-            with st.spinner(f"{cat_name} 자료를 AI로 분석 중입니다..."):
-                st.info(run_ai_public_analysis(cat_name, news_list))
-
+        news_list = fetch_safe_news(query, img_url, count=6)
+        if not news_list:
+            st.info("최신 자료를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.")
+            continue
         for item in news_list:
             with st.container(border=True):
                 img_col, txt_col = st.columns([1, 4], vertical_alignment="center")
@@ -171,12 +170,25 @@ for tab, cat_name, query, img_url in public_categories:
                     st.markdown(f"**[{item['title']}]({item['link']})**")
                     st.caption(f"출처: {item['source']}  ·  {item['published']}  ·  클릭 시 원문 이동")
 
+# 공식 발간지 / 원문 바로가기 버튼 모음
+with st.expander("🔗 공식 기관 원문 · 통계 발간지 바로가기"):
+    l1, l2, l3, l4 = st.columns(4)
+    with l1:
+        st.link_button("한국은행 ECOS", "https://ecos.bok.or.kr", use_container_width=True)
+    with l2:
+        st.link_button("국가통계포털 KOSIS", "https://kosis.kr", use_container_width=True)
+    with l3:
+        st.link_button("금감원 DART 공시", "https://dart.fss.or.kr", use_container_width=True)
+    with l4:
+        st.link_button("미국 연준 FRED", "https://fred.stlouisfed.org", use_container_width=True)
+
 st.divider()
 
-# 7. 맨 밑: 전 세계 모든 나라 차트 & 회사명 통합 검색
+# ==========================================
+# [구역 3] 맨 밑: 전 세계 모든 나라 차트 & 회사명 통합 검색
+# ==========================================
 st.subheader("🌍 전 세계 모든 나라 주식 차트 · 회사명 통합 검색")
 
-# 전 세계 주요 기업·지수 프리셋 (회사명 한글/영문으로 바로 선택 가능)
 GLOBAL_STOCKS = {
     "직접 입력 (전 세계 모든 티커/회사명 검색)": None,
     "[미국] 애플 (Apple) - AAPL": "AAPL",
@@ -222,7 +234,6 @@ with search_col:
         value=default_val
     ).strip()
 
-# 회사명/키워드 → 티커 자동 변환 (yfinance Search 활용)
 @st.cache_data(ttl=600)
 def resolve_ticker(q):
     if not q:
@@ -298,7 +309,7 @@ if df is not None and not df.empty:
     st.plotly_chart(fig, use_container_width=True, config=plotly_config)
     st.caption("💡 팁: 차트 위에서 **마우스를 드래그하면 추세선**이 그려지며, 오른쪽 위 툴바에서 사각형·원·지우개를 쓸 수 있습니다.")
 else:
-    st.warning(f"'{user_query}' 데이터를 찾을 수 없습니다. 정확한 영문 회사명 또는 티커(예: 한국 주식은 `.KS`/`.KQ`, 일본 `.T`, 홍콩 `.HK`)를 입력해 보세요.")
+    st.warning(f"'{user_query}' 데이터를 찾을 수 없습니다. 정확한 영문 회사명 또는 티커(예: 한국 `.KS`/`.KQ`, 일본 `.T`, 홍콩 `.HK`)를 입력해 보세요.")
 
 st.divider()
-st.caption("※ 본 서비스는 투자 권유·자문을 목적으로 하지 않으며, 공공기관 발표(한국은행·통계청/국가데이터처·금융감독원) 및 공개 시장 데이터를 바탕으로 한 참고용 정보 도구입니다.")
+st.caption("※ 본 서비스는 투자 권유·자문을 목적으로 하지 않으며, 공공기관 발표(한국은행·통계청/국가데이터처·금융감독원) 및 공개 시장 데이터를 바탕으로 한 참고용 정보 도구입니다. 모든 기사 저작권은 해당 언론사에 있습니다.")
