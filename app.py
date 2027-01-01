@@ -4,10 +4,9 @@ import google.generativeai as genai
 import urllib.parse
 import yfinance as yf
 import plotly.graph_objects as go
-import re
 
 # 1. 페이지 기본 설정
-st.set_page_config(page_title="MacroPulse AI | 글로벌 증시·경제 브리핑", page_icon="📈", layout="wide")
+st.set_page_config(page_title="MacroPulse AI | 공공데이터·글로벌 차트", page_icon="📊", layout="wide")
 
 # 2. 로그인 화면
 if "logged_in" not in st.session_state:
@@ -18,8 +17,8 @@ def show_login():
     _, center, _ = st.columns([1, 1.2, 1])
     with center:
         with st.container(border=True):
-            st.title("📈 MacroPulse AI")
-            st.caption("글로벌 실시간 티커 · 멀티 캔들 차트 · AI 시장 흐름 브리핑")
+            st.title("📊 MacroPulse AI")
+            st.caption("공공기관(한국은행·통계청·금감원) 브리핑 & 전 세계 기업 통합 차트")
             st.divider()
             user_id = st.text_input("아이디", placeholder="user")
             user_pw = st.text_input("비밀번호", type="password", placeholder="1234")
@@ -37,7 +36,17 @@ if not st.session_state["logged_in"]:
     show_login()
     st.stop()
 
-# 3. 데이터 수집 함수들
+# 3. 상단 헤더 & 로그아웃 (티커 바 제거)
+head_left, head_right = st.columns([4, 1], vertical_alignment="center")
+with head_left:
+    st.title("📊 MacroPulse AI")
+    st.caption("공공데이터 기반 AI 시장 브리핑 & 글로벌 전 종목 차트 (투자 권유 아님 · 참고용 정보)")
+with head_right:
+    if st.button("로그아웃", use_container_width=True):
+        st.session_state["logged_in"] = False
+        st.rerun()
+
+# 4. 데이터 수집 함수들
 @st.cache_data(ttl=180)
 def get_market_data(ticker, period="3mo"):
     try:
@@ -52,125 +61,16 @@ def get_market_data(ticker, period="3mo"):
         pass
     return None, 0, 0, None
 
+# 공공기관별 안전 이미지 (Unsplash 무료 상업적 라이선스 이미지)
+IMG_MAP = {
+    "한국은행": "https://images.unsplash.com/photo-1541354329998-f4d9a9f9297f?w=400&q=80",
+    "통계청·국가데이터처": "https://images.unsplash.com/photo-1551288049-bebda4e38f71?w=400&q=80",
+    "금융감독원": "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?w=400&q=80",
+    "종합 경제·정책": "https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3?w=400&q=80",
+}
+
 @st.cache_data(ttl=300)
-def get_multi_ticker_html(symbols_list):
-    tickers = [sym for _, sym in symbols_list]
-    try:
-        data = yf.download(tickers, period="5d", progress=False)["Close"]
-    except Exception:
-        return ""
-
-    items = []
-    for label, sym in symbols_list:
-        try:
-            series = data[sym].dropna() if sym in data else None
-            if series is not None and len(series) >= 2:
-                curr = series.iloc[-1]
-                prev = series.iloc[-2]
-                pct = ((curr - prev) / prev * 100) if prev != 0 else 0
-                color = "#FF5A5F" if pct >= 0 else "#3B82F6"
-                arrow = "▲" if pct >= 0 else "▼"
-                items.append(
-                    f'<span style="margin-right:30px; font-weight:700; font-size:13px;">'
-                    f'<span style="color:#E5E9F0;">{label}</span> '
-                    f'<span style="color:#94A3B8;">{curr:,.2f}</span> '
-                    f'<span style="color:{color};">{arrow} {pct:+.2f}%</span>'
-                    f'</span>'
-                )
-        except Exception:
-            continue
-    return "".join(items)
-
-# 4. 맨 위 2줄 흐르는 주식 티커 바 (KR / US)
-kr_symbols = [
-    ("KOSPI", "^KS11"), ("KOSDAQ", "^KQ11"),
-    ("삼성전자", "005930.KS"), ("SK하이닉스", "000660.KS"),
-    ("LG에너지솔루션", "373220.KS"), ("삼성바이오로직스", "207940.KS"),
-    ("현대차", "005380.KS"), ("기아", "000270.KS"),
-    ("셀트리온", "068270.KS"), ("KB금융", "105560.KS"),
-    ("NAVER", "035420.KS"), ("카카오", "035720.KS"),
-    ("POSCO홀딩스", "005490.KS"), ("한화에어로스페이스", "012450.KS"),
-    ("원/달러 환율", "KRW=X"),
-]
-
-us_symbols = [
-    ("NASDAQ", "^IXIC"), ("S&P 500", "^GSPC"),
-    ("APPLE", "AAPL"), ("NVIDIA", "NVDA"),
-    ("MICROSOFT", "MSFT"), ("TESLA", "TSLA"),
-    ("AMAZON", "AMZN"), ("GOOGLE", "GOOGL"),
-    ("META", "META"), ("AMD", "AMD"),
-    ("BROADCOM", "AVGO"), ("NETFLIX", "NFLX"),
-    ("TSMC", "TSM"), ("BITCOIN", "BTC-USD"),
-]
-
-kr_html = get_multi_ticker_html(kr_symbols)
-us_html = get_multi_ticker_html(us_symbols)
-
-st.markdown(f"""
-<style>
-.ticker-wrap {{
-    width: 100%;
-    overflow: hidden;
-    background-color: #0F141D;
-    border-top: 1px solid #252E3E;
-    border-bottom: 1px solid #252E3E;
-    padding: 8px 0;
-    margin-bottom: 4px;
-    white-space: nowrap;
-    box-sizing: border-box;
-}}
-.ticker-label {{
-    display: inline-block;
-    background-color: #1E293B;
-    color: #38BDF8;
-    font-size: 11px;
-    font-weight: 800;
-    padding: 2px 8px;
-    border-radius: 4px;
-    margin-right: 12px;
-    vertical-align: middle;
-}}
-.ticker-move-kr {{
-    display: inline-block;
-    padding-left: 100%;
-    animation: ticker-scroll 45s linear infinite;
-}}
-.ticker-move-us {{
-    display: inline-block;
-    padding-left: 100%;
-    animation: ticker-scroll 42s linear infinite;
-}}
-.ticker-wrap:hover .ticker-move-kr,
-.ticker-wrap:hover .ticker-move-us {{
-    animation-play-state: paused;
-}}
-@keyframes ticker-scroll {{
-    0%   {{ transform: translate3d(0, 0, 0); }}
-    100% {{ transform: translate3d(-100%, 0, 0); }}
-}}
-</style>
-
-<div class="ticker-wrap">
-    <div class="ticker-move-kr"><span class="ticker-label">KR</span>{kr_html}{kr_html}</div>
-</div>
-<div class="ticker-wrap" style="margin-bottom: 16px;">
-    <div class="ticker-move-us"><span class="ticker-label">US</span>{us_html}{us_html}</div>
-</div>
-""", unsafe_allow_html=True)
-
-# 5. 상단 헤더 & 로그아웃
-head_left, head_right = st.columns([4, 1], vertical_alignment="center")
-with head_left:
-    st.title("📈 MacroPulse AI")
-    st.caption("글로벌 주식 캔들·추세선 차트 & AI 시장 키워드 브리핑 (투자 권유 아님 · 참고용 데이터)")
-with head_right:
-    if st.button("로그아웃", use_container_width=True):
-        st.session_state["logged_in"] = False
-        st.rerun()
-
-# 6. 안전한 뉴스 헤드라인 수집 (이미지·본문 제외, 제목·출처·원문 링크만)
-@st.cache_data(ttl=300)
-def fetch_safe_headlines(query, count=8):
+def fetch_public_news(query, default_img, count=6):
     encoded = urllib.parse.quote(query)
     url = f"https://news.google.com/rss/search?q={encoded}&hl=ko&gl=KR&ceid=KR:ko"
     feed = feedparser.parse(url)
@@ -178,10 +78,9 @@ def fetch_safe_headlines(query, count=8):
     seen = set()
     for entry in feed.entries:
         raw_title = entry.title
-        # "제목 - 언론사" 형태 분리
         parts = raw_title.rsplit(" - ", 1)
         title = parts[0].strip()
-        source = parts[1].strip() if len(parts) > 1 else "언론사 원문"
+        source = parts[1].strip() if len(parts) > 1 else "공공·언론 원문"
         if title in seen:
             continue
         seen.add(title)
@@ -190,35 +89,36 @@ def fetch_safe_headlines(query, count=8):
             "title": title,
             "source": source,
             "link": entry.link,
-            "published": pub
+            "published": pub,
+            "image": default_img
         })
         if len(items) >= count:
             break
     return items
 
-def run_ai_market_synthesis(category_name, news_items):
+def run_ai_public_analysis(category_name, news_items):
     api_key = st.secrets.get("GEMINI_API_KEY", "")
     if not api_key:
         return "⚠️ Streamlit 설정(Secrets)에 `GEMINI_API_KEY`를 등록하면 자동 AI 분석이 활성화됩니다."
     genai.configure(api_key=api_key)
     model = genai.GenerativeModel("gemini-2.5-flash")
-    titles = "\n".join([f"- {n['title']}" for n in news_items[:8]])
+    titles = "\n".join([f"- {n['title']}" for n in news_items[:6]])
     prompt = f"""
-너는 거시경제 및 금융 데이터 분석 AI야. 아래 [{category_name}] 분야의 최신 헤드라인 목록을 **종합 분석**해서 시장의 큰 흐름만 도출해 줘.
-(주의: 개별 기사를 그대로 옮겨 적지 말고, 특정 종목의 매수/매도 추천도 절대 하지 마.)
+너는 거시경제 및 공공데이터 분석 AI야. 아래 [{category_name}] 관련 최신 발표·보도자료 헤드라인을 종합해서 시장에 미치는 영향을 분석해 줘.
+(특정 종목 매수/매도 추천은 절대 금지)
 
-[헤드라인 목록]
+[자료 목록]
 {titles}
 
 [출력 형식]
-1. **핵심 키워드 3가지:** (#키워드 형태)
-2. **종합 시장 흐름:** 전체 이슈가 시사하는 방향성 2줄 요약
-3. **시장 감성 온도:** 긍정 / 부정 / 중립 (이유 1줄)
-4. **주목할 섹터 및 지표:** 연관 산업, 환율, 금리 등 체크포인트
+1. **핵심 키워드 3개:** (#키워드)
+2. **정책·지표 핵심 요약:** 2줄
+3. **시장 영향도:** 긍정 / 부정 / 중립 (이유 1줄)
+4. **체크할 섹터 및 지표:** 금리·환율·물가·관련 산업 1~2줄
 """
     return model.generate_content(prompt).text
 
-# 7. 상단 핵심 시장 지표 전광판 (5개)
+# 5. 상단 핵심 시장 지표 전광판 (5개)
 indices = [
     ("코스피", "^KS11"),
     ("코스닥", "^KQ11"),
@@ -238,43 +138,134 @@ for col, (name, ticker) in zip(metric_cols, indices):
 
 st.divider()
 
-# 8. 전 세계 주식 통합 차트 (직접 그리기 · 추세선 지원)
-st.subheader("🌍 전 세계 주식 통합 차트 (직접 그리기 · 추세선 지원)")
+# 6. 공공기관 소식 & 이미지 브리핑 (한국은행 · 통계청 · 금감원)
+st.subheader("🏛️ 공공기관 공식 발표 · 경제 브리핑")
 
-ctrl1, ctrl2, ctrl3, ctrl4 = st.columns([2, 1, 1, 1])
+tab_bok, tab_kostat, tab_fss, tab_all = st.tabs([
+    "🏦 한국은행",
+    "📊 통계청(국가데이터처)",
+    "🛡️ 금융감독원",
+    "🌐 종합 경제·정책"
+])
+
+public_categories = [
+    (tab_bok, "한국은행", "한국은행 기준금리 통화신용정책 보도자료", IMG_MAP["한국은행"]),
+    (tab_kostat, "통계청·국가데이터처", "통계청 OR 국가데이터처 소비자물가 고용 산업활동동향", IMG_MAP["통계청·국가데이터처"]),
+    (tab_fss, "금융감독원", "금융감독원 보도자료 공시 증시 금융안정", IMG_MAP["금융감독원"]),
+    (tab_all, "종합 경제·정책", "기획재정부 경제정책방향 한국은행 금감원 발표", IMG_MAP["종합 경제·정책"]),
+]
+
+for tab, cat_name, query, img_url in public_categories:
+    with tab:
+        news_list = fetch_public_news(query, img_url, count=6)
+        if st.button(f"🤖 [{cat_name}] AI 핵심 영향 분석 보기", key=f"ai_{cat_name}", type="primary", use_container_width=True):
+            with st.spinner(f"{cat_name} 자료를 AI로 분석 중입니다..."):
+                st.info(run_ai_public_analysis(cat_name, news_list))
+
+        for item in news_list:
+            with st.container(border=True):
+                img_col, txt_col = st.columns([1, 4], vertical_alignment="center")
+                with img_col:
+                    st.image(item["image"], use_container_width=True)
+                with txt_col:
+                    st.markdown(f"**[{item['title']}]({item['link']})**")
+                    st.caption(f"출처: {item['source']}  ·  {item['published']}  ·  클릭 시 원문 이동")
+
+st.divider()
+
+# 7. 맨 밑: 전 세계 모든 나라 차트 & 회사명 통합 검색
+st.subheader("🌍 전 세계 모든 나라 주식 차트 · 회사명 통합 검색")
+
+# 전 세계 주요 기업·지수 프리셋 (회사명 한글/영문으로 바로 선택 가능)
+GLOBAL_STOCKS = {
+    "직접 입력 (전 세계 모든 티커/회사명 검색)": None,
+    "[미국] 애플 (Apple) - AAPL": "AAPL",
+    "[미국] 엔비디아 (NVIDIA) - NVDA": "NVDA",
+    "[미국] 테슬라 (Tesla) - TSLA": "TSLA",
+    "[미국] 마이크로소프트 (Microsoft) - MSFT": "MSFT",
+    "[미국] 아마존 (Amazon) - AMZN": "AMZN",
+    "[미국] 구글 (Alphabet) - GOOGL": "GOOGL",
+    "[미국] 메타 (Meta) - META": "META",
+    "[한국] 삼성전자 - 005930.KS": "005930.KS",
+    "[한국] SK하이닉스 - 000660.KS": "000660.KS",
+    "[한국] 현대차 - 005380.KS": "005380.KS",
+    "[한국] LG에너지솔루션 - 373220.KS": "373220.KS",
+    "[한국] NAVER - 035420.KS": "035420.KS",
+    "[한국] 코스피 지수 - ^KS11": "^KS11",
+    "[한국] 코스닥 지수 - ^KQ11": "^KQ11",
+    "[일본] 도요타 (Toyota) - 7203.T": "7203.T",
+    "[일본] 소니 (Sony) - 6758.T": "6758.T",
+    "[일본] 닛케이 225 - ^N225": "^N225",
+    "[중국] 알리바바 (Alibaba) - BABA": "BABA",
+    "[중국] 상하이 종합 - 000001.SS": "000001.SS",
+    "[홍콩] 텐센트 (Tencent) - 0700.HK": "0700.HK",
+    "[홍콩] 항셍 지수 - ^HSI": "^HSI",
+    "[대만] TSMC - 2330.TW": "2330.TW",
+    "[독일] SAP - SAP.DE": "SAP.DE",
+    "[독일] DAX 지수 - ^GDAXI": "^GDAXI",
+    "[프랑스] LVMH - MC.PA": "MC.PA",
+    "[영국] FTSE 100 - ^FTSE": "^FTSE",
+    "[인도] 릴라이언스 - RELIANCE.NS": "RELIANCE.NS",
+    "[원자재] 금 선물 (Gold) - GC=F": "GC=F",
+    "[원자재] WTI 유가 - CL=F": "CL=F",
+    "[환율] 원/달러 (USD/KRW) - KRW=X": "KRW=X",
+    "[가상자산] 비트코인 (Bitcoin) - BTC-USD": "BTC-USD",
+}
+
+sel_col, search_col = st.columns([1.2, 1.3])
+with sel_col:
+    selected_label = st.selectbox("국가별 대표 기업 / 지수 빠른 선택", list(GLOBAL_STOCKS.keys()), index=1)
+with search_col:
+    default_val = GLOBAL_STOCKS[selected_label] if GLOBAL_STOCKS[selected_label] else "AAPL"
+    user_query = st.text_input(
+        "또는 전 세계 회사명·티커 직접 검색 (예: 005930.KS, MSFT, 7203.T, TSLA)",
+        value=default_val
+    ).strip()
+
+# 회사명/키워드 → 티커 자동 변환 (yfinance Search 활용)
+@st.cache_data(ttl=600)
+def resolve_ticker(q):
+    if not q:
+        return "AAPL", "Apple Inc."
+    try:
+        search = yf.Search(q, max_results=1)
+        if search.quotes:
+            item = search.quotes[0]
+            return item.get("symbol", q.upper()), item.get("longname") or item.get("shortname") or q.upper()
+    except Exception:
+        pass
+    return q.upper(), q.upper()
+
+target_ticker, target_name = resolve_ticker(user_query)
+
+ctrl1, ctrl2, ctrl3 = st.columns([1, 1, 1])
 with ctrl1:
-    custom_ticker = st.text_input(
-        "종목 티커 직접 입력 (전 세계 모든 종목)",
-        value="AAPL",
-        help="예: AAPL(애플), TSLA(테슬라), NVDA(엔비디아), 005930.KS(삼성전자), 000660.KS(SK하이닉스), BTC-USD(비트코인), ^KS11(코스피)"
-    ).strip().upper()
-with ctrl2:
     chart_type = st.selectbox("차트 종류", ["캔들스틱", "라인", "영역(Area)"])
-with ctrl3:
+with ctrl2:
     period = st.selectbox("기간", ["5d", "1mo", "3mo", "6mo", "1y", "2y", "5y"], index=2)
-with ctrl4:
+with ctrl3:
     show_ma = st.checkbox("이동평균선 (MA5/20)", value=True)
 
-curr, diff, pct, df = get_market_data(custom_ticker, period=period)
+curr, diff, pct, df = get_market_data(target_ticker, period=period)
 if df is not None and not df.empty:
-    st.metric(f"{custom_ticker} 현재가", f"{curr:,.2f}", f"{diff:+,.2f} ({pct:+.2f}%)")
+    st.metric(f"{target_name} ({target_ticker})", f"{curr:,.2f}", f"{diff:+,.2f} ({pct:+.2f}%)")
     fig = go.Figure()
 
     if chart_type == "캔들스틱":
         fig.add_trace(go.Candlestick(
             x=df.index, open=df["Open"], high=df["High"], low=df["Low"], close=df["Close"],
-            name=custom_ticker,
+            name=target_ticker,
             increasing_line_color="#FF4B4B",
             decreasing_line_color="#3B82F6"
         ))
     elif chart_type == "라인":
         fig.add_trace(go.Scatter(
-            x=df.index, y=df["Close"], mode="lines", name=custom_ticker,
+            x=df.index, y=df["Close"], mode="lines", name=target_ticker,
             line=dict(color="#38BDF8", width=2)
         ))
     else:
         fig.add_trace(go.Scatter(
-            x=df.index, y=df["Close"], mode="lines", name=custom_ticker,
+            x=df.index, y=df["Close"], mode="lines", name=target_ticker,
             line=dict(color="#38BDF8", width=2),
             fill="tozeroy", fillcolor="rgba(56,189,248,0.15)"
         ))
@@ -288,7 +279,7 @@ if df is not None and not df.empty:
 
     fig.update_layout(
         template="plotly_dark",
-        height=460,
+        height=480,
         margin=dict(l=10, r=10, t=20, b=10),
         xaxis_rangeslider_visible=False,
         paper_bgcolor="#11161F",
@@ -307,31 +298,7 @@ if df is not None and not df.empty:
     st.plotly_chart(fig, use_container_width=True, config=plotly_config)
     st.caption("💡 팁: 차트 위에서 **마우스를 드래그하면 추세선**이 그려지며, 오른쪽 위 툴바에서 사각형·원·지우개를 쓸 수 있습니다.")
 else:
-    st.warning(f"'{custom_ticker}' 데이터를 찾을 수 없습니다. 티커 철자를 확인해 주세요. (예: 한국 주식은 뒤에 `.KS` 또는 `.KQ` 붙이기)")
+    st.warning(f"'{user_query}' 데이터를 찾을 수 없습니다. 정확한 영문 회사명 또는 티커(예: 한국 주식은 `.KS`/`.KQ`, 일본 `.T`, 홍콩 `.HK`)를 입력해 보세요.")
 
 st.divider()
-
-# 9. 하단 AI 시장 이슈 브리핑 (이미지·본문 복제 없는 원문 링크형)
-st.subheader("📰 시장 핵심 이슈 브리핑 (원문 이동형)")
-tab_econ, tab_policy, tab_pol = st.tabs(["💰 경제·증시", "🏛️ 정책·금리", "🗳️ 정치·대외"])
-
-categories = [
-    (tab_econ, "경제·증시", "코스피 증시 환율 반도체"),
-    (tab_policy, "정책·금리", "한국은행 금리 정부 경제정책"),
-    (tab_pol, "정치·대외", "국회 경제법안 관세 무역"),
-]
-
-for tab, cat_name, query in categories:
-    with tab:
-        news_list = fetch_safe_headlines(query, count=8)
-        if st.button(f"🤖 [{cat_name}] AI 종합 흐름 분석 보기", key=f"ai_{cat_name}", type="primary", use_container_width=True):
-            with st.spinner("주요 헤드라인의 시장 흐름을 종합 분석 중입니다..."):
-                st.info(run_ai_market_synthesis(cat_name, news_list))
-
-        for item in news_list:
-            with st.container(border=True):
-                st.markdown(f"**[{item['title']}]({item['link']})**")
-                st.caption(f"출처: {item['source']}  ·  {item['published']}  ·  클릭 시 원문 기사 이동")
-
-st.divider()
-st.caption("※ 본 서비스는 투자 권유·자문을 목적으로 하지 않으며, 공개된 시장 데이터와 뉴스 헤드라인을 바탕으로 한 참고용 정보 도구입니다. 모든 기사 저작권은 해당 언론사에 있습니다.")
+st.caption("※ 본 서비스는 투자 권유·자문을 목적으로 하지 않으며, 공공기관 발표(한국은행·통계청/국가데이터처·금융감독원) 및 공개 시장 데이터를 바탕으로 한 참고용 정보 도구입니다.")
