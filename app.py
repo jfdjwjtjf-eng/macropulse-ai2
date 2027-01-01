@@ -335,4 +335,31 @@ categories = [
     ]),
     (tab_policy, "정책·금리", [
         ("매일경제", "https://www.mk.co.kr/rss/30000001/"),
-        ("한국경제", "
+        ("한국경제", "https://www.hankyung.com/feed/economy"),
+        ("구글정책", f"https://news.google.com/rss/search?q={urllib.parse.quote('한국은행 금리 정부 경제정책')}&hl=ko&gl=KR&ceid=KR:ko"),
+    ]),
+    (tab_pol, "정치·대외", [
+        ("한국경제", "https://www.hankyung.com/feed/politics"),
+        ("구글정치", f"https://news.google.com/rss/search?q={urllib.parse.quote('국회 경제법안 관세 무역')}&hl=ko&gl=KR&ceid=KR:ko"),
+    ]),
+]
+
+for tab, cat_name, urls in categories:
+    with tab:
+        news_list = fetch_rss_news(urls, count=7)
+        if st.button(f"🤖 [{cat_name}] AI 핵심 요약 보기", key=f"ai_{cat_name}", type="primary", use_container_width=True):
+            with st.spinner("시장 연관성 높은 이슈를 분석 중입니다..."):
+                st.info(run_ai_brief(cat_name, news_list))
+
+        for item in news_list:
+            with st.container(border=True):
+                if item["image"]:
+                    img_col, txt_col = st.columns([1, 4], vertical_alignment="center")
+                    with img_col:
+                        st.image(item["image"], use_container_width=True)
+                    with txt_col:
+                        st.markdown(f"**[{item['title']}]({item['link']})**")
+                        st.caption(f"🏷️ {item['source']}  ·  🕒 {item['published']}")
+                else:
+                    st.markdown(f"**[{item['title']}]({item['link']})**")
+                    st.caption(f"🏷️ {item['source']}  ·  🕒 {item['published']}")
