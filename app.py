@@ -4,206 +4,207 @@ import google.generativeai as genai
 import urllib.parse
 import yfinance as yf
 import plotly.graph_objects as go
-import requests
-from bs4 import BeautifulSoup
 import re
 
-# 1. 화면 기본 설정 & 커스텀 CSS (카드 디자인)
-st.set_page_config(page_title="MacroPulse AI", page_icon="📈", layout="wide")
+# 1. 페이지 기본 설정
+st.set_page_config(page_title="MacroPulse AI | 경제·증시 브리핑", page_icon="📈", layout="wide")
 
-st.markdown("""
-<style>
-.news-card {
-    background-color: #1E222A;
-    border-radius: 12px;
-    padding: 14px;
-    margin-bottom: 12px;
-    border: 1px solid #2E3440;
-}
-.news-title {
-    font-size: 16px;
-    font-weight: 700;
-    color: #E5E9F0;
-    text-decoration: none;
-}
-.news-title:hover { color: #88C0D0; }
-.news-meta {
-    font-size: 12px;
-    color: #81A1C1;
-    margin-top: 6px;
-}
-</style>
-""", unsafe_allow_html=True)
+# 2. 로그인 화면 (API 키 입력 대신 회원 로그인 방식)
+if "logged_in" not in st.session_state:
+    st.session_state["logged_in"] = False
 
-st.title("📈 MacroPulse AI")
-st.caption("정책 · 경제 · 정치 실시간 뉴스 및 AI 시장 방향성 대시보드")
+def show_login():
+    st.markdown("<br><br>", unsafe_allow_html=True)
+    _, center, _ = st.columns([1, 1.2, 1])
+    with center:
+        with st.container(border=True):
+            st.title("📈 MacroPulse AI")
+            st.caption("시장과 연관성 높은 핵심 경제·정책 뉴스 및 멀티 차트 대시보드")
+            st.divider()
+            user_id = st.text_input("아이디", placeholder="user")
+            user_pw = st.text_input("비밀번호", type="password", placeholder="1234")
+            if st.button("로그인", type="primary", use_container_width=True):
+                valid_id = st.secrets.get("APP_USER", "user")
+                valid_pw = st.secrets.get("APP_PASSWORD", "1234")
+                if user_id == valid_id and user_pw == valid_pw:
+                    st.session_state["logged_in"] = True
+                    st.rerun()
+                else:
+                    st.error("아이디 또는 비밀번호가 일치하지 않습니다.")
+            st.caption("※ 테스트 계정: 아이디 `user` / 비밀번호 `1234`")
 
-# 2. 사이드바 설정
-with st.sidebar:
-    st.header("⚙️ 설정")
-    api_key = st.text_input("Gemini API 키 입력", type="password", help="Google AI Studio 무료 발급")
-    num_news = st.slider("카테고리별 뉴스 개수", min_value=3, max_value=8, value=5)
-    
-    st.divider()
-    st.subheader("📊 차트 종목 선택")
-    ticker_map = {
-        "코스피 (KOSPI)": "^KS11",
-        "코스닥 (KOSDAQ)": "^KQ11",
-        "삼성전자": "005930.KS",
-        "나스닥 (NASDAQ)": "^IXIC",
-        "S&P 500": "^GSPC",
-        "엔비디아 (NVDA)": "NVDA",
-        "원/달러 환율": "KRW=X"
-    }
-    selected_name = st.selectbox("보고 싶은 지수/종목", list(ticker_map.keys()))
-    selected_ticker = ticker_map[selected_name]
-    chart_period = st.select_slider("차트 기간", options=["5d", "1mo", "3mo", "6mo", "1y"], value="1mo")
-    
-    run_ai = st.button("🤖 AI 리포트 생성하기", type="primary", use_container_width=True)
+if not st.session_state["logged_in"]:
+    show_login()
+    st.stop()
 
-# 3. 유틸 함수: 썸네일 이미지 추출 (실패 시 기본 이미지)
-FALLBACK_IMG = "https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3?w=400&q=80"
+# 3. 상단 헤더 & 로그아웃
+head_left, head_right = st.columns([4, 1], vertical_alignment="center")
+with head_left:
+    st.title("📈 MacroPulse AI")
+    st.caption("시장 연관성 중심 실시간 경제·정책·정치 브리핑 (투자 권유 아님 · 참고용 데이터)")
+with head_right:
+    if st.button("로그아웃", use_container_width=True):
+        st.session_state["logged_in"] = False
+        st.rerun()
 
-@st.cache_data(ttl=600)
-def get_thumbnail(url):
+# 4. 데이터 수집 함수들
+@st.cache_data(ttl=300)
+def get_market_metric(ticker):
     try:
-        headers = {"User-Agent": "Mozilla/5.0"}
-        res = requests.get(url, headers=headers, timeout=2.5, allow_redirects=True)
-        soup = BeautifulSoup(res.text, "html.parser")
-        og_img = soup.find("meta", property="og:image")
-        if og_img and og_img.get("content"):
-            return og_img["content"]
+        df = yf.Ticker(ticker).history(period="5d")
+        if len(df) >= 2:
+            curr = df["Close"].iloc[-1]
+            prev = df["Close"].iloc[-2]
+            diff = curr - prev
+            pct = (diff / prev) * 100
+            return curr, diff, pct, df
+        elif len(df) == 1:
+            curr = df["Close"].iloc[-1]
+            return curr, 0, 0, df
     except Exception:
         pass
-    return FALLBACK_IMG
+    return None, 0, 0, None
 
-# 4. 구글 뉴스 RSS 수집 함수
 @st.cache_data(ttl=300)
-def fetch_news(query, count):
-    encoded = urllib.parse.quote(query)
-    url = f"https://news.google.com/rss/search?q={encoded}&hl=ko&gl=KR&ceid=KR:ko"
-    feed = feedparser.parse(url)
-    results = []
-    for entry in feed.entries[:count]:
-        # summary 안에 이미지 태그가 있으면 먼저 사용
-        img_url = None
-        if "summary" in entry:
-            match = re.search(r'<img[^>]+src="([^"]+)"', entry.summary)
-            if match:
-                img_url = match.group(1)
-        if not img_url:
-            img_url = get_thumbnail(entry.link)
-        
-        results.append({
-            "title": entry.title,
-            "link": entry.link,
-            "published": entry.get("published", "")[:16],
-            "image": img_url
-        })
-    return results
+def fetch_rss_news(rss_urls, count=8):
+    items = []
+    seen = set()
+    for source_name, url in rss_urls:
+        feed = feedparser.parse(url)
+        for entry in feed.entries:
+            title = re.sub(r"\s*-\s*[^-]+$", "", entry.title).strip()
+            if title in seen:
+                continue
+            seen.add(title)
+            pub = entry.get("published", "")[:16]
+            items.append({
+                "title": title,
+                "link": entry.link,
+                "source": source_name,
+                "published": pub
+            })
+            if len(items) >= count:
+                return items
+    return items
 
-# 5. 주식 차트 그리기 함수
-@st.cache_data(ttl=300)
-def fetch_stock_data(ticker, period):
-    df = yf.Ticker(ticker).history(period=period)
-    return df
+def make_mini_chart(df, title, color="#FF4B4B"):
+    fig = go.Figure()
+    if df is not None and not df.empty:
+        is_up = df["Close"].iloc[-1] >= df["Close"].iloc[0]
+        line_color = "#FF4B4B" if is_up else "#3B82F6"
+        fig.add_trace(go.Scatter(
+            x=df.index, y=df["Close"],
+            mode="lines",
+            line=dict(color=line_color, width=2),
+            fill="tozeroy",
+            fillcolor="rgba(255,75,75,0.12)" if is_up else "rgba(59,130,246,0.12)"
+        ))
+    fig.update_layout(
+        title=dict(text=title, font=dict(size=13, color="#E5E9F0")),
+        template="plotly_dark",
+        height=175,
+        margin=dict(l=8, r=8, t=30, b=8),
+        paper_bgcolor="#161A22",
+        plot_bgcolor="#161A22",
+        xaxis=dict(showgrid=False, tickfont=dict(size=10)),
+        yaxis=dict(showgrid=True, gridcolor="#252A34", tickfont=dict(size=10))
+    )
+    return fig
 
-# 6. Gemini AI 분석 함수
-def analyze_news(category_name, news_items, key):
-    genai.configure(api_key=key)
+def run_ai_brief(category_name, news_items):
+    api_key = st.secrets.get("GEMINI_API_KEY", "")
+    if not api_key:
+        return "⚠️ Streamlit 설정(Secrets)에 `GEMINI_API_KEY`를 등록하면 자동 AI 요약이 활성화됩니다."
+    genai.configure(api_key=api_key)
     model = genai.GenerativeModel("gemini-2.5-flash")
-    formatted = "\n".join([f"{i+1}. {item['title']}" for i, item in enumerate(news_items)])
+    titles = "\n".join([f"{i+1}. [{n['source']}] {n['title']}" for i, n in enumerate(news_items[:6])])
     prompt = f"""
-너는 객관적인 거시경제/시장 분석 AI야. 아래 [{category_name}] 분야 최신 뉴스들을 분석해서 투자자가 시장 방향성을 모색할 수 있도록 정리해 줘.
-(주의: 특정 종목의 매수/매도를 직접 추천하지 말고, 객관적인 영향과 방향성만 제시해.)
+너는 한국경제·매일경제 수준의 시장 분석 AI야. 아래 [{category_name}] 최신 기사들 중 **주식/금융 시장과 연관성이 높은 핵심 이슈만** 추려서 투자자가 방향성을 파악할 수 있게 정리해 줘.
+(특정 종목 매수/매도 추천은 절대 금지)
 
-[뉴스 목록]
-{formatted}
+[기사 목록]
+{titles}
 
 [출력 형식]
-- **핵심 흐름 요약 (2줄)**
-- **시장 영향:** 호재 / 악재 / 중립 중 택1
-- **연관 섹터 및 체크포인트:** 관련 산업·지표
+- **오늘의 핵심 흐름 (2줄 요약)**
+- **시장 영향도:** 호재 / 악재 / 중립
+- **주목할 섹터·지표:** 관련 산업, 환율, 금리 등 1~2줄
 """
     return model.generate_content(prompt).text
 
-# 7. 메인 레이아웃: 왼쪽(뉴스+카테고리) / 오른쪽(실시간 차트)
-left_col, right_col = st.columns([1.35, 1], gap="large")
+# 5. 상단 핵심 시장 지표 전광판 (5개 동시 표시)
+indices = [
+    ("코스피", "^KS11"),
+    ("코스닥", "^KQ11"),
+    ("나스닥", "^IXIC"),
+    ("S&P 500", "^GSPC"),
+    ("원/달러 환율", "KRW=X"),
+]
+
+metric_cols = st.columns(len(indices))
+chart_dfs = {}
+for col, (name, ticker) in zip(metric_cols, indices):
+    curr, diff, pct, df = get_market_metric(ticker)
+    chart_dfs[name] = (curr, pct, df)
+    with col:
+        with st.container(border=True):
+            if curr is not None:
+                st.metric(label=name, value=f"{curr:,.2f}", delta=f"{pct:+.2f}%")
+            else:
+                st.metric(label=name, value="-", delta="로딩 실패")
+
+st.divider()
+
+# 6. 메인 2단 레이아웃: 왼쪽(카테고리별 핵심 뉴스) / 오른쪽(4개 멀티 차트)
+left_col, right_col = st.columns([1.3, 1.1], gap="large")
 
 with left_col:
-    tab_policy, tab_econ, tab_pol = st.tabs(["🏛️ 정책", "💰 경제", "🗳️ 정치"])
-    
+    st.subheader("📰 시장 핵심 뉴스 브리핑")
+    tab_econ, tab_policy, tab_pol = st.tabs(["💰 경제·증시", "🏛️ 정책·금리", "🗳️ 정치·대외"])
+
     categories = [
-        (tab_policy, "정책", "한국 경제 정책 정부 발표"),
-        (tab_econ, "경제", "한국 주식 경제 금리 환율"),
-        (tab_pol, "정치", "한국 정치 국회 주요 뉴스")
+        (tab_econ, "경제·증시", [
+            ("매일경제", "https://www.mk.co.kr/rss/30100041/"),
+            ("한국경제", "https://www.hankyung.com/feed/finance"),
+            ("구글경제", f"https://news.google.com/rss/search?q={urllib.parse.quote('코스피 증시 환율 반도체')}&hl=ko&gl=KR&ceid=KR:ko"),
+        ]),
+        (tab_policy, "정책·금리", [
+            ("매일경제", "https://www.mk.co.kr/rss/30000001/"),
+            ("한국경제", "https://www.hankyung.com/feed/economy"),
+            ("구글정책", f"https://news.google.com/rss/search?q={urllib.parse.quote('한국은행 금리 정부 경제정책')}&hl=ko&gl=KR&ceid=KR:ko"),
+        ]),
+        (tab_pol, "정치·대외", [
+            ("한국경제", "https://www.hankyung.com/feed/politics"),
+            ("구글정치", f"https://news.google.com/rss/search?q={urllib.parse.quote('국회 경제법안 관세 무역')}&hl=ko&gl=KR&ceid=KR:ko"),
+        ]),
     ]
-    
-    for tab, cat_name, query in categories:
+
+    for tab, cat_name, urls in categories:
         with tab:
-            news_list = fetch_news(query, num_news)
-            if not news_list:
-                st.info("뉴스를 불러오지 못했습니다.")
-                continue
-            
-            # AI 리포트 버튼 클릭 시 분석 출력
-            if run_ai:
-                if not api_key:
-                    st.warning("왼쪽 사이드바에 Gemini API 키를 먼저 입력해 주세요.")
-                else:
-                    with st.spinner(f"[{cat_name}] 뉴스를 AI로 분석 중..."):
-                        try:
-                            report = analyze_news(cat_name, news_list, api_key)
-                            with st.expander(f"🤖 AI {cat_name} 시장 방향성 리포트", expanded=True):
-                                st.markdown(report)
-                        except Exception as e:
-                            st.error(f"AI 분석 오류: {e}")
-            
-            # 뉴스 카드 렌더링 (이미지 + 제목)
+            news_list = fetch_rss_news(urls, count=7)
+            if st.button(f"🤖 [{cat_name}] AI 핵심 요약 보기", key=f"ai_{cat_name}", type="primary", use_container_width=True):
+                with st.spinner("시장 연관성 높은 이슈를 분석 중입니다..."):
+                    st.info(run_ai_brief(cat_name, news_list))
+
             for item in news_list:
-                st.markdown('<div class="news-card">', unsafe_allow_html=True)
-                img_col, txt_col = st.columns([1, 2.5], vertical_alignment="center")
-                with img_col:
-                    st.image(item["image"], use_container_width=True)
-                with txt_col:
-                    st.markdown(f'<a class="news-title" href="{item["link"]}" target="_blank">{item["title"]}</a>', unsafe_allow_html=True)
-                    st.markdown(f'<div class="news-meta">🕒 {item["published"]}</div>', unsafe_allow_html=True)
-                st.markdown('</div>', unsafe_allow_html=True)
+                with st.container(border=True):
+                    st.markdown(f"**[{item['title']}]({item['link']})**")
+                    st.caption(f"🏷️ {item['source']}  ·  🕒 {item['published']}")
 
 with right_col:
-    st.subheader(f"📊 {selected_name} 차트")
-    df = fetch_stock_data(selected_ticker, chart_period)
-    
-    if not df.empty:
-        latest = df["Close"].iloc[-1]
-        prev = df["Close"].iloc[-2] if len(df) > 1 else latest
-        diff = latest - prev
-        pct = (diff / prev * 100) if prev != 0 else 0
-        
-        st.metric(
-            label=f"현재가 ({selected_ticker})",
-            value=f"{latest:,.2f}",
-            delta=f"{diff:+,.2f} ({pct:+.2f}%)"
-        )
-        
-        # 인터랙티브 캔들스틱 차트
-        fig = go.Figure(data=[go.Candlestick(
-            x=df.index,
-            open=df["Open"],
-            high=df["High"],
-            low=df["Low"],
-            close=df["Close"],
-            increasing_line_color="#FF4B4B",  # 한국식 상승=빨강
-            decreasing_line_color="#3B82F6"   # 한국식 하락=파랑
-        )])
-        fig.update_layout(
-            template="plotly_dark",
-            height=420,
-            margin=dict(l=10, r=10, t=20, b=10),
-            xaxis_rangeslider_visible=False,
-            paper_bgcolor="#1E222A",
-            plot_bgcolor="#1E222A"
-        )
-        st.plotly_chart(fig, use_container_width=True)
-    else:
-        st.warning("차트 데이터를 불러오지 못했습니다.")
+    st.subheader("📊 글로벌 · 국내 멀티 차트 (최근 5거래일)")
+    samsung_curr, samsung_diff, samsung_pct, samsung_df = get_market_metric("005930.KS")
+
+    r1c1, r1c2 = st.columns(2)
+    with r1c1:
+        st.plotly_chart(make_mini_chart(chart_dfs["코스피"][2], "코스피 (KOSPI)"), use_container_width=True)
+    with r1c2:
+        st.plotly_chart(make_mini_chart(chart_dfs["나스닥"][2], "나스닥 (NASDAQ)"), use_container_width=True)
+
+    r2c1, r2c2 = st.columns(2)
+    with r2c1:
+        st.plotly_chart(make_mini_chart(chart_dfs["원/달러 환율"][2], "원/달러 환율 (USD/KRW)"), use_container_width=True)
+    with r2c2:
+        st.plotly_chart(make_mini_chart(samsung_df, "삼성전자 (005930)"), use_container_width=True)
+
+    st.caption("※ 데이터 출처: Yahoo Finance (약간의 지연이 있을 수 있음) · 뉴스 출처: 한국경제 / 매일경제 / Google News RSS")
