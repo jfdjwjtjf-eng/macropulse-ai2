@@ -10,6 +10,8 @@ st.set_page_config(page_title="MacroPulse AI | 주요 지표·공공데이터·�
 # 2. 로그인 화면 (APP_USER / APP_PASSWORD 기반)
 if "logged_in" not in st.session_state:
     st.session_state["logged_in"] = False
+if "selected_ticker_input" not in st.session_state:
+    st.session_state["selected_ticker_input"] = "AAPL"
 
 def show_login():
     st.markdown("<br><br>", unsafe_allow_html=True)
@@ -61,11 +63,40 @@ def get_market_data(ticker, period="3mo"):
     return None, 0, 0, None
 
 # ==========================================
-# [구역 1] 상단: 주요 수치 및 해설 (API 키 없이 모두 표시)
+# [추가 기능 1] 시장 심리 · 위험도 신호등
+# ==========================================
+vix_curr, _, _, _ = get_market_data("^VIX", period="5d")
+fx_curr, _, _, _ = get_market_data("KRW=X", period="5d")
+tnx_curr, _, _, _ = get_market_data("^TNX", period="5d")
+
+risk_score = 0
+risk_reasons = []
+if vix_curr is not None:
+    if vix_curr >= 30:
+        risk_score += 2
+        risk_reasons.append(f"VIX 공포지수 높음({vix_curr:.1f})")
+    elif vix_curr >= 20:
+        risk_score += 1
+        risk_reasons.append(f"VIX 약간 높음({vix_curr:.1f})")
+if fx_curr is not None and fx_curr >= 1400:
+    risk_score += 1
+    risk_reasons.append(f"원/달러 고환율 부담({fx_curr:,.1f}원)")
+if tnx_curr is not None and tnx_curr >= 4.5:
+    risk_score += 1
+    risk_reasons.append(f"미 10년물 금리 높음({tnx_curr:.2f}%)")
+
+if risk_score >= 3:
+    st.error(f"🔴 **시장 위험도 신호등: 변동성 확대 (주의)** — {', '.join(risk_reasons) if risk_reasons else '단기 급등락 경계'}")
+elif risk_score >= 1:
+    st.warning(f"🟡 **시장 위험도 신호등: 주의 (중립)** — {', '.join(risk_reasons) if risk_reasons else '일부 지표 경계 필요'}")
+else:
+    st.success("🟢 **시장 위험도 신호등: 안정** — VIX·환율·미 국채금리가 모두 안정 범위 내에 있습니다.")
+
+# ==========================================
+# [구역 1] 상단: 주요 수치 및 해설
 # ==========================================
 st.subheader("📌 주요 경제 · 시장 핵심 수치 및 해설")
 
-# (표시 이름, 티커, 단위/포맷, 쉬운 설명)
 key_indicators = [
     ("코스피 (KOSPI)", "^KS11", "pt", "국내 유가증권시장 대표 지수. 한국 대형 상장기업 전반의 체력을 보여줍니다."),
     ("코스닥 (KOSDAQ)", "^KQ11", "pt", "국내 중소·벤처·기술주 중심 지수. 성장주 투자 심리에 민감합니다."),
@@ -79,7 +110,6 @@ key_indicators = [
     ("변동성 지수 (VIX)", "^VIX", "pt", "일명 '공포지수'. 20 이하이면 안정, 30 이상이면 시장 불안과 급등락 가능성을 시사합니다."),
 ]
 
-# 5열 × 2줄 그리드로 깔끔하게 표시
 for row_start in range(0, len(key_indicators), 5):
     cols = st.columns(5)
     for col, (name, ticker, unit, desc) in zip(cols, key_indicators[row_start:row_start+5]):
@@ -100,6 +130,16 @@ with st.expander("📖 주요 거시경제 수치 한눈에 읽기 (금리 · �
     * **고용·실업률 (통계청 / 미국 노동부):** 경기 과열 또는 침체 여부를 판단하는 핵심 지표. 너무 뜨거우면 물가 압력이 커지고, 급격히 악화되면 경기 침체 우려가 부각됩니다.
     * **장단기 금리차 (미국 10년물 - 2년물):** 장기금리가 단기금리보다 낮아지는 역전 현상 이후 정상화되는 시기는 전통적으로 경기 둔화 여부를 점검하는 중요한 신호로 활용됩니다.
     * **기업 공시·실적 (금융감독원 DART / 미국 SEC):** 상장기업의 매출·영업이익·유상증자·지분 변동 등 펀더멘털을 확인하는 가장 정확한 1차 자료입니다.
+    """)
+
+# [추가 기능 2] 주요 경제 지표 발표 체크리스트 (캘린더)
+with st.expander("📅 주요 경제 지표 발표 정례 일정 (월간 체크포인트)", expanded=False):
+    st.markdown("""
+    * **한국은행 금융통화위원회 (기준금리):** 연 8회 개최 (주로 목요일 오전 발표)
+    * **미국 연준 FOMC (기준금리·점도표):** 연 8회 개최 (한국시간 목요일 새벽 발표)
+    * **미국 소비자물가지수 (CPI):** 매월 중순 발표 (인플레이션 및 금리 방향의 핵심 변수)
+    * **미국 비농업 고용보고서 (NFP):** 매월 첫째 주 금요일 밤 발표 (경기 침체·과열 판단)
+    * **한국 통계청 소비자물가·고용동향:** 매월 초·중순 발표
     """)
 
 st.divider()
@@ -170,7 +210,6 @@ for tab, query, img_url in feed_configs:
                     st.markdown(f"**[{item['title']}]({item['link']})**")
                     st.caption(f"출처: {item['source']}  ·  {item['published']}  ·  클릭 시 원문 이동")
 
-# 공식 발간지 / 원문 바로가기 버튼 모음
 with st.expander("🔗 공식 기관 원문 · 통계 발간지 바로가기"):
     l1, l2, l3, l4 = st.columns(4)
     with l1:
@@ -185,12 +224,25 @@ with st.expander("🔗 공식 기관 원문 · 통계 발간지 바로가기"):
 st.divider()
 
 # ==========================================
-# [구역 3] 맨 밑: 전 세계 모든 나라 차트 & 회사명 통합 검색
+# [구역 3] 맨 밑: 전 세계 모든 나라 차트 · 즐겨찾기 · 두 종목 비교 · CSV 다운로드
 # ==========================================
 st.subheader("🌍 전 세계 모든 나라 주식 차트 · 회사명 통합 검색")
 
+# [추가 기능 3] 관심 종목 즐겨찾기 (원클릭 전환)
+st.caption("⭐ **관심 종목 즐겨찾기 (클릭 시 아래 차트로 즉시 이동)**")
+fav_stocks = [
+    ("애플", "AAPL"), ("엔비디아", "NVDA"), ("테슬라", "TSLA"),
+    ("삼성전자", "005930.KS"), ("SK하이닉스", "000660.KS"),
+    ("코스피", "^KS11"), ("금 선물", "GC=F"), ("비트코인", "BTC-USD"),
+]
+fav_cols = st.columns(len(fav_stocks))
+for col, (label, sym) in zip(fav_cols, fav_stocks):
+    with col:
+        if st.button(label, key=f"fav_{sym}", use_container_width=True):
+            st.session_state["selected_ticker_input"] = sym
+
 GLOBAL_STOCKS = {
-    "직접 입력 (전 세계 모든 티커/회사명 검색)": None,
+    "직접 입력 / 즐겨찾기 사용": None,
     "[미국] 애플 (Apple) - AAPL": "AAPL",
     "[미국] 엔비디아 (NVIDIA) - NVDA": "NVDA",
     "[미국] 테슬라 (Tesla) - TSLA": "TSLA",
@@ -224,14 +276,21 @@ GLOBAL_STOCKS = {
     "[가상자산] 비트코인 (Bitcoin) - BTC-USD": "BTC-USD",
 }
 
-sel_col, search_col = st.columns([1.2, 1.3])
+sel_col, search_col, cmp_col = st.columns([1.1, 1.2, 1.1])
 with sel_col:
-    selected_label = st.selectbox("국가별 대표 기업 / 지수 빠른 선택", list(GLOBAL_STOCKS.keys()), index=1)
+    selected_label = st.selectbox("국가별 대표 기업 / 지수 빠른 선택", list(GLOBAL_STOCKS.keys()), index=0)
+    if GLOBAL_STOCKS[selected_label]:
+        st.session_state["selected_ticker_input"] = GLOBAL_STOCKS[selected_label]
 with search_col:
-    default_val = GLOBAL_STOCKS[selected_label] if GLOBAL_STOCKS[selected_label] else "AAPL"
     user_query = st.text_input(
-        "또는 전 세계 회사명·티커 직접 검색 (예: 005930.KS, MSFT, 7203.T, TSLA)",
-        value=default_val
+        "회사명·티커 검색 (예: 005930.KS, MSFT, 7203.T)",
+        value=st.session_state["selected_ticker_input"]
+    ).strip()
+with cmp_col:
+    # [추가 기능 4] 비교 종목 입력
+    compare_query = st.text_input(
+        "⚖️ 비교 종목 추가 (선택, 예: 000660.KS, NVDA)",
+        value=""
     ).strip()
 
 @st.cache_data(ttl=600)
@@ -249,65 +308,102 @@ def resolve_ticker(q):
 
 target_ticker, target_name = resolve_ticker(user_query)
 
-ctrl1, ctrl2, ctrl3 = st.columns([1, 1, 1])
+ctrl1, ctrl2, ctrl3, ctrl4 = st.columns([1, 1, 1, 1])
 with ctrl1:
     chart_type = st.selectbox("차트 종류", ["캔들스틱", "라인", "영역(Area)"])
 with ctrl2:
     period = st.selectbox("기간", ["5d", "1mo", "3mo", "6mo", "1y", "2y", "5y"], index=2)
 with ctrl3:
     show_ma = st.checkbox("이동평균선 (MA5/20)", value=True)
+with ctrl4:
+    st.write("")  # 간격 맞춤
 
 curr, diff, pct, df = get_market_data(target_ticker, period=period)
 if df is not None and not df.empty:
-    st.metric(f"{target_name} ({target_ticker})", f"{curr:,.2f}", f"{diff:+,.2f} ({pct:+.2f}%)")
-    fig = go.Figure()
+    m_col, dl_col = st.columns([3, 1], vertical_alignment="center")
+    with m_col:
+        st.metric(f"{target_name} ({target_ticker})", f"{curr:,.2f}", f"{diff:+,.2f} ({pct:+.2f}%)")
+    with dl_col:
+        # [추가 기능 5] CSV 다운로드 버튼
+        csv_data = df.to_csv().encode("utf-8-sig")
+        st.download_button(
+            label="📥 주가 데이터 CSV 저장",
+            data=csv_data,
+            file_name=f"{target_ticker}_{period}.csv",
+            mime="text/csv",
+            use_container_width=True
+        )
 
-    if chart_type == "캔들스틱":
-        fig.add_trace(go.Candlestick(
-            x=df.index, open=df["Open"], high=df["High"], low=df["Low"], close=df["Close"],
-            name=target_ticker,
-            increasing_line_color="#FF4B4B",
-            decreasing_line_color="#3B82F6"
-        ))
-    elif chart_type == "라인":
-        fig.add_trace(go.Scatter(
-            x=df.index, y=df["Close"], mode="lines", name=target_ticker,
-            line=dict(color="#38BDF8", width=2)
-        ))
+    # 비교 종목이 입력된 경우 → 두 종목 수익률(%) 비교 차트 표시
+    if compare_query:
+        cmp_ticker, cmp_name = resolve_ticker(compare_query)
+        _, _, _, cmp_df = get_market_data(cmp_ticker, period=period)
+        if cmp_df is not None and not cmp_df.empty:
+            base_ret = (df["Close"] / df["Close"].iloc[0] - 1) * 100
+            cmp_ret = (cmp_df["Close"] / cmp_df["Close"].iloc[0] - 1) * 100
+            fig_cmp = go.Figure()
+            fig_cmp.add_trace(go.Scatter(x=df.index, y=base_ret, mode="lines", name=f"{target_name} ({target_ticker})", line=dict(color="#38BDF8", width=2.2)))
+            fig_cmp.add_trace(go.Scatter(x=cmp_df.index, y=cmp_ret, mode="lines", name=f"{cmp_name} ({cmp_ticker})", line=dict(color="#F59E0B", width=2.2)))
+            fig_cmp.update_layout(
+                title=f"기간 내 수익률(%) 비교: {target_ticker} vs {cmp_ticker}",
+                yaxis_title="시작일 대비 등락률 (%)",
+                template="plotly_dark",
+                height=440,
+                margin=dict(l=10, r=10, t=40, b=10),
+                paper_bgcolor="#11161F",
+                plot_bgcolor="#11161F",
+            )
+            st.plotly_chart(fig_cmp, use_container_width=True, config={"displaylogo": False})
+        else:
+            st.warning(f"비교 종목 '{compare_query}' 데이터를 찾을 수 없습니다.")
     else:
-        fig.add_trace(go.Scatter(
-            x=df.index, y=df["Close"], mode="lines", name=target_ticker,
-            line=dict(color="#38BDF8", width=2),
-            fill="tozeroy", fillcolor="rgba(56,189,248,0.15)"
-        ))
+        fig = go.Figure()
+        if chart_type == "캔들스틱":
+            fig.add_trace(go.Candlestick(
+                x=df.index, open=df["Open"], high=df["High"], low=df["Low"], close=df["Close"],
+                name=target_ticker,
+                increasing_line_color="#FF4B4B",
+                decreasing_line_color="#3B82F6"
+            ))
+        elif chart_type == "라인":
+            fig.add_trace(go.Scatter(
+                x=df.index, y=df["Close"], mode="lines", name=target_ticker,
+                line=dict(color="#38BDF8", width=2)
+            ))
+        else:
+            fig.add_trace(go.Scatter(
+                x=df.index, y=df["Close"], mode="lines", name=target_ticker,
+                line=dict(color="#38BDF8", width=2),
+                fill="tozeroy", fillcolor="rgba(56,189,248,0.15)"
+            ))
 
-    if show_ma and len(df) >= 5:
-        df["MA5"] = df["Close"].rolling(window=5).mean()
-        fig.add_trace(go.Scatter(x=df.index, y=df["MA5"], mode="lines", name="MA5", line=dict(color="#FBBF24", width=1.2)))
-    if show_ma and len(df) >= 20:
-        df["MA20"] = df["Close"].rolling(window=20).mean()
-        fig.add_trace(go.Scatter(x=df.index, y=df["MA20"], mode="lines", name="MA20", line=dict(color="#A78BFA", width=1.2)))
+        if show_ma and len(df) >= 5:
+            df["MA5"] = df["Close"].rolling(window=5).mean()
+            fig.add_trace(go.Scatter(x=df.index, y=df["MA5"], mode="lines", name="MA5", line=dict(color="#FBBF24", width=1.2)))
+        if show_ma and len(df) >= 20:
+            df["MA20"] = df["Close"].rolling(window=20).mean()
+            fig.add_trace(go.Scatter(x=df.index, y=df["MA20"], mode="lines", name="MA20", line=dict(color="#A78BFA", width=1.2)))
 
-    fig.update_layout(
-        template="plotly_dark",
-        height=480,
-        margin=dict(l=10, r=10, t=20, b=10),
-        xaxis_rangeslider_visible=False,
-        paper_bgcolor="#11161F",
-        plot_bgcolor="#11161F",
-        dragmode="drawline",
-        newshape=dict(line_color="#FACC15", line_width=2),
-    )
+        fig.update_layout(
+            template="plotly_dark",
+            height=480,
+            margin=dict(l=10, r=10, t=20, b=10),
+            xaxis_rangeslider_visible=False,
+            paper_bgcolor="#11161F",
+            plot_bgcolor="#11161F",
+            dragmode="drawline",
+            newshape=dict(line_color="#FACC15", line_width=2),
+        )
 
-    plotly_config = {
-        "modeBarButtonsToAdd": [
-            "drawline", "drawopenpath", "drawclosedpath",
-            "drawcircle", "drawrect", "eraseshape"
-        ],
-        "displaylogo": False
-    }
-    st.plotly_chart(fig, use_container_width=True, config=plotly_config)
-    st.caption("💡 팁: 차트 위에서 **마우스를 드래그하면 추세선**이 그려지며, 오른쪽 위 툴바에서 사각형·원·지우개를 쓸 수 있습니다.")
+        plotly_config = {
+            "modeBarButtonsToAdd": [
+                "drawline", "drawopenpath", "drawclosedpath",
+                "drawcircle", "drawrect", "eraseshape"
+            ],
+            "displaylogo": False
+        }
+        st.plotly_chart(fig, use_container_width=True, config=plotly_config)
+        st.caption("💡 팁: 차트 위에서 **마우스를 드래그하면 추세선**이 그려지며, 오른쪽 위 툴바에서 사각형·원·지우개를 쓸 수 있습니다.")
 else:
     st.warning(f"'{user_query}' 데이터를 찾을 수 없습니다. 정확한 영문 회사명 또는 티커(예: 한국 `.KS`/`.KQ`, 일본 `.T`, 홍콩 `.HK`)를 입력해 보세요.")
 
