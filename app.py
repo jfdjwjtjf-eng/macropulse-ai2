@@ -3,15 +3,18 @@ import feedparser
 import urllib.parse
 import yfinance as yf
 import plotly.graph_objects as go
+from datetime import date, datetime
 
 # 1. 페이지 기본 설정
-st.set_page_config(page_title="MacroPulse AI | 주요 지표·공공데이터·글로벌 차트", page_icon="📊", layout="wide")
+st.set_page_config(page_title="MacroPulse AI | 최종판", page_icon="📊", layout="wide")
 
 # 2. 로그인 화면 (APP_USER / APP_PASSWORD 기반)
 if "logged_in" not in st.session_state:
     st.session_state["logged_in"] = False
 if "selected_ticker_input" not in st.session_state:
     st.session_state["selected_ticker_input"] = "AAPL"
+if "invest_memo" not in st.session_state:
+    st.session_state["invest_memo"] = ""
 
 def show_login():
     st.markdown("<br><br>", unsafe_allow_html=True)
@@ -19,7 +22,7 @@ def show_login():
     with center:
         with st.container(border=True):
             st.title("📊 MacroPulse AI")
-            st.caption("글로벌 주요 경제 수치 · 공공기관/언론 브리핑 · 전 세계 차트")
+            st.caption("글로벌 주요 경제 수치 · 공공기관 브리핑 · 전 세계 기업 차트")
             st.divider()
             user_id = st.text_input("아이디", placeholder="user")
             user_pw = st.text_input("비밀번호", type="password", placeholder="1234")
@@ -37,17 +40,61 @@ if not st.session_state["logged_in"]:
     show_login()
     st.stop()
 
-# 3. 상단 헤더 & 로그아웃
-head_left, head_right = st.columns([4, 1], vertical_alignment="center")
-with head_left:
-    st.title("📊 MacroPulse AI")
-    st.caption("핵심 거시·시장 수치 해설 · 공공기관/주요 언론 브리핑 · 전 세계 기업 통합 차트 (참고용 정보 · 투자 권유 아님)")
-with head_right:
+# 3. 사이드바: 환율 계산기 & 나만의 투자 메모장
+with st.sidebar:
+    st.header("🧮 간단 환율 계산기")
+    krw_input = st.number_input("금액 입력 (원, KRW)", min_value=0, value=1000000, step=100000)
+
+    @st.cache_data(ttl=180)
+    def get_fx_rate(pair):
+        try:
+            df_fx = yf.Ticker(pair).history(period="5d")
+            if df_fx is not None and not df_fx.empty:
+                return float(df_fx["Close"].iloc[-1])
+        except Exception:
+            pass
+        return None
+
+    usd_krw = get_fx_rate("KRW=X")
+    jpy_krw = get_fx_rate("JPYKRW=X")
+    if usd_krw:
+        st.write(f"🇺🇸 달러: **${krw_input / usd_krw:,.2f}** *(1$ = {usd_krw:,.1f}원)*")
+    if jpy_krw:
+        st.write(f"🇯🇵 엔화: **¥{krw_input / jpy_krw:,.0f}** *(100¥ = {jpy_krw*100:,.1f}원)*")
+
+    st.divider()
+    st.header("📝 나만의 시장 메모")
+    memo_text = st.text_area(
+        "체크할 일정이나 아이디어를 기록하세요",
+        value=st.session_state["invest_memo"],
+        height=160,
+        placeholder="예: 금통위 이후 환율 흐름 체크, 엔비디아 실적 발표 전 관망"
+    )
+    st.session_state["invest_memo"] = memo_text
+    st.download_button(
+        label="💾 메모 .txt 저장",
+        data=memo_text.encode("utf-8"),
+        file_name=f"macropulse_memo_{date.today().isoformat()}.txt",
+        mime="text/plain",
+        use_container_width=True
+    )
+
+    st.divider()
     if st.button("로그아웃", use_container_width=True):
         st.session_state["logged_in"] = False
         st.rerun()
 
-# 4. 시장 데이터 수집 함수
+# 4. 상단 헤더 & 실시간 새로고침
+head_left, head_right = st.columns([4, 1], vertical_alignment="center")
+with head_left:
+    st.title("📊 MacroPulse AI")
+    st.caption(f"⏱️ 최종 갱신: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}  |  참고용 정보 · 투자 권유 아님")
+with head_right:
+    if st.button("🔄 실시간 새로고침", use_container_width=True):
+        st.cache_data.clear()
+        st.rerun()
+
+# 5. 시장 데이터 수집 함수
 @st.cache_data(ttl=180)
 def get_market_data(ticker, period="3mo"):
     try:
@@ -62,9 +109,7 @@ def get_market_data(ticker, period="3mo"):
         pass
     return None, 0, 0, None
 
-# ==========================================
-# [추가 기능 1] 시장 심리 · 위험도 신호등
-# ==========================================
+# 6. 시장 심리 · 위험도 신호등
 vix_curr, _, _, _ = get_market_data("^VIX", period="5d")
 fx_curr, _, _, _ = get_market_data("KRW=X", period="5d")
 tnx_curr, _, _, _ = get_market_data("^TNX", period="5d")
@@ -93,7 +138,7 @@ else:
     st.success("🟢 **시장 위험도 신호등: 안정** — VIX·환율·미 국채금리가 모두 안정 범위 내에 있습니다.")
 
 # ==========================================
-# [구역 1] 상단: 주요 수치 및 해설
+# [구역 1] 상단: 주요 수치 10개 & 해설 + D-Day 캘린더 + 자산 성과 비교
 # ==========================================
 st.subheader("📌 주요 경제 · 시장 핵심 수치 및 해설")
 
@@ -102,18 +147,18 @@ key_indicators = [
     ("코스닥 (KOSDAQ)", "^KQ11", "pt", "국내 중소·벤처·기술주 중심 지수. 성장주 투자 심리에 민감합니다."),
     ("나스닥 (NASDAQ)", "^IXIC", "pt", "미국 빅테크·기술주 중심 지수. 글로벌 AI·반도체 흐름의 선행 지표입니다."),
     ("S&P 500", "^GSPC", "pt", "미국 대표 500대 기업 지수. 전 세계 자산 시장의 기준점 역할을 합니다."),
-    ("원/달러 환율", "KRW=X", "원", "1달러당 원화 가치. 상승 시 수출 기업에 우호적이나 외국인 자금 이탈·물가 상승 부담이 커집니다."),
-    ("미국 10년물 국채금리", "^TNX", "%", "글로벌 시장금리의 기준. 오르면 주식(특히 기술주) 할인율 부담이 커지고 달러 강세로 이어지기 쉽습니다."),
-    ("WTI 국제유가", "CL=F", "$", "글로벌 원유 가격 기준. 급등하면 에너지·운송 비용과 소비자물가(인플레이션)를 자극합니다."),
+    ("원/달러 환율", "KRW=X", "원", "1달러당 원화 가치. 상승 시 수출에 우호적이나 외국인 이탈·물가 부담이 커집니다."),
+    ("미국 10년물 국채금리", "^TNX", "%", "글로벌 시장금리 기준. 오르면 기술주 할인율 부담이 커지고 달러 강세로 이어지기 쉽습니다."),
+    ("WTI 국제유가", "CL=F", "$", "글로벌 원유 가격 기준. 급등하면 에너지 비용과 소비자물가(인플레이션)를 자극합니다."),
     ("국제 금 선물 (Gold)", "GC=F", "$", "대표 안전자산. 실질금리 하락, 지정학적 불안, 달러 약세 국면에서 강세를 보입니다."),
-    ("달러 인덱스 (DXY)", "DX-Y.NYB", "pt", "주요 6개국 통화 대비 달러 가치. 높을수록 신흥국 증시와 원자재 가격에 부담이 됩니다."),
-    ("변동성 지수 (VIX)", "^VIX", "pt", "일명 '공포지수'. 20 이하이면 안정, 30 이상이면 시장 불안과 급등락 가능성을 시사합니다."),
+    ("달러 인덱스 (DXY)", "DX-Y.NYB", "pt", "주요 6개국 통화 대비 달러 가치. 높을수록 신흥국 증시·원자재에 부담이 됩니다."),
+    ("변동성 지수 (VIX)", "^VIX", "pt", "일명 '공포지수'. 20 이하 안정, 30 이상이면 시장 불안과 급등락 가능성을 시사합니다."),
 ]
 
 for row_start in range(0, len(key_indicators), 5):
     cols = st.columns(5)
     for col, (name, ticker, unit, desc) in zip(cols, key_indicators[row_start:row_start+5]):
-        curr, diff, pct, _ = get_market_data(ticker, period="5d")
+        curr, _, pct, _ = get_market_data(ticker, period="5d")
         with col:
             with st.container(border=True):
                 if curr is not None:
@@ -125,29 +170,72 @@ for row_start in range(0, len(key_indicators), 5):
 
 with st.expander("📖 주요 거시경제 수치 한눈에 읽기 (금리 · 물가 · 환율 · 성장률 해설)", expanded=False):
     st.markdown("""
-    * **기준금리 (한국은행 / 미국 연준):** 중앙은행이 시중 은행에 적용하는 정책금리. 금리를 올리면 물가 안정·달러/원화 가치 방어에 도움이 되지만, 대출 이자 부담이 늘어 증시·부동산에는 부담이 됩니다.
+    * **기준금리 (한국은행 / 미국 연준):** 중앙은행이 시중 은행에 적용하는 정책금리. 금리를 올리면 물가 안정·통화가치 방어에 도움이 되지만 대출 이자 부담이 늘어 증시·부동산에는 부담이 됩니다.
     * **소비자물가지수 (CPI / 통계청·국가데이터처):** 가계가 소비하는 상품·서비스의 가격 변동을 나타낸 지표. 예상치보다 높게 나오면 금리 인하가 늦어질 수 있어 시장이 민감하게 반응합니다.
     * **고용·실업률 (통계청 / 미국 노동부):** 경기 과열 또는 침체 여부를 판단하는 핵심 지표. 너무 뜨거우면 물가 압력이 커지고, 급격히 악화되면 경기 침체 우려가 부각됩니다.
     * **장단기 금리차 (미국 10년물 - 2년물):** 장기금리가 단기금리보다 낮아지는 역전 현상 이후 정상화되는 시기는 전통적으로 경기 둔화 여부를 점검하는 중요한 신호로 활용됩니다.
     * **기업 공시·실적 (금융감독원 DART / 미국 SEC):** 상장기업의 매출·영업이익·유상증자·지분 변동 등 펀더멘털을 확인하는 가장 정확한 1차 자료입니다.
     """)
 
-# [추가 기능 2] 주요 경제 지표 발표 체크리스트 (캘린더)
-with st.expander("📅 주요 경제 지표 발표 정례 일정 (월간 체크포인트)", expanded=False):
-    st.markdown("""
-    * **한국은행 금융통화위원회 (기준금리):** 연 8회 개최 (주로 목요일 오전 발표)
-    * **미국 연준 FOMC (기준금리·점도표):** 연 8회 개최 (한국시간 목요일 새벽 발표)
-    * **미국 소비자물가지수 (CPI):** 매월 중순 발표 (인플레이션 및 금리 방향의 핵심 변수)
-    * **미국 비농업 고용보고서 (NFP):** 매월 첫째 주 금요일 밤 발표 (경기 침체·과열 판단)
-    * **한국 통계청 소비자물가·고용동향:** 매월 초·중순 발표
-    """)
+# D-Day 자동 계산 경제지표 캘린더 & 자산군 1개월 성과 비교
+cal_col, perf_col = st.columns([1.1, 1], gap="large")
+
+with cal_col:
+    with st.container(border=True):
+        st.subheader("📅 주요 경제지표 발표 캘린더 (D-Day)")
+        today = date.today()
+        econ_events = [
+            ("한국 소비자물가 발표", "2027-01-05", "통계청"),
+            ("미국 비농업 고용보고서", "2027-01-08", "미국 노동부"),
+            ("미국 소비자물가지수 (CPI)", "2027-01-13", "미국 노동부"),
+            ("한국은행 금융통화위원회", "2027-01-14", "한국은행"),
+            ("미국 연준 FOMC 회의", "2027-01-27", "미국 연준"),
+        ]
+        for title, dt_str, agency in sorted(econ_events, key=lambda x: x[1]):
+            event_date = date.fromisoformat(dt_str)
+            diff_days = (event_date - today).days
+            if diff_days < 0:
+                dday = f"종료 ({abs(diff_days)}일 전)"
+            elif diff_days == 0:
+                dday = "🔥 D-DAY"
+            else:
+                dday = f"D-{diff_days}"
+            st.markdown(f"**{dt_str}** | `{dday}` | **{title}** *({agency})*")
+        st.caption("※ 발표 일정은 기관 사정에 따라 변경될 수 있습니다.")
+
+with perf_col:
+    with st.container(border=True):
+        st.subheader("🔥 자산군 최근 1개월 수익률 비교")
+        asset_list = [
+            ("코스피", "^KS11"), ("나스닥", "^IXIC"), ("S&P 500", "^GSPC"),
+            ("금 선물", "GC=F"), ("WTI 유가", "CL=F"), ("달러 인덱스", "DX-Y.NYB"), ("비트코인", "BTC-USD"),
+        ]
+        names, returns, colors = [], [], []
+        for a_name, a_sym in asset_list:
+            _, _, _, a_df = get_market_data(a_sym, period="1mo")
+            if a_df is not None and len(a_df) >= 2:
+                r = (a_df["Close"].iloc[-1] / a_df["Close"].iloc[0] - 1) * 100
+                names.append(a_name)
+                returns.append(round(float(r), 2))
+                colors.append("#FF4B4B" if r >= 0 else "#3B82F6")
+        if names:
+            fig_bar = go.Figure(go.Bar(
+                x=returns, y=names, orientation="h",
+                marker_color=colors, text=[f"{v:+.2f}%" for v in returns], textposition="auto"
+            ))
+            fig_bar.update_layout(
+                template="plotly_dark", height=220, margin=dict(l=10, r=10, t=10, b=10),
+                paper_bgcolor="#11161F", plot_bgcolor="#11161F", xaxis_title="1개월 수익률 (%)"
+            )
+            st.plotly_chart(fig_bar, use_container_width=True, config={"displaylogo": False})
 
 st.divider()
 
 # ==========================================
-# [구역 2] 중간: 발간지 · 공공기관(한국은행·통계청·금감원) & 여러 신문사 브리핑
+# [구역 2] 중간: 발간지 · 공공기관 & 여러 신문사 브리핑 + 키워드 필터
 # ==========================================
 st.subheader("🏛️ 발간지 · 공공기관 · 주요 신문사 브리핑 (원문 이동형)")
+news_filter = st.text_input("🔎 브리핑 키워드 필터 (예: 금리, 물가, 환율, 반도체 — 비워두면 전체 표시)", value="").strip()
 
 IMG_MAP = {
     "한국은행": "https://images.unsplash.com/photo-1541354329998-f4d9a9f9297f?w=400&q=80",
@@ -157,7 +245,7 @@ IMG_MAP = {
 }
 
 @st.cache_data(ttl=300)
-def fetch_safe_news(query, default_img, count=6):
+def fetch_safe_news(query, default_img, count=8):
     encoded = urllib.parse.quote(query)
     url = f"https://news.google.com/rss/search?q={encoded}&hl=ko&gl=KR&ceid=KR:ko"
     feed = feedparser.parse(url)
@@ -197,9 +285,11 @@ feed_configs = [
 
 for tab, query, img_url in feed_configs:
     with tab:
-        news_list = fetch_safe_news(query, img_url, count=6)
+        news_list = fetch_safe_news(query, img_url, count=8)
+        if news_filter:
+            news_list = [n for n in news_list if news_filter.lower() in n["title"].lower()]
         if not news_list:
-            st.info("최신 자료를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.")
+            st.info("조건에 맞는 최신 자료가 없습니다.")
             continue
         for item in news_list:
             with st.container(border=True):
@@ -224,11 +314,10 @@ with st.expander("🔗 공식 기관 원문 · 통계 발간지 바로가기"):
 st.divider()
 
 # ==========================================
-# [구역 3] 맨 밑: 전 세계 모든 나라 차트 · 즐겨찾기 · 두 종목 비교 · CSV 다운로드
+# [구역 3] 맨 밑: 전 세계 모든 나라 차트 · 통계/RSI · 비교 · CSV 다운로드
 # ==========================================
 st.subheader("🌍 전 세계 모든 나라 주식 차트 · 회사명 통합 검색")
 
-# [추가 기능 3] 관심 종목 즐겨찾기 (원클릭 전환)
 st.caption("⭐ **관심 종목 즐겨찾기 (클릭 시 아래 차트로 즉시 이동)**")
 fav_stocks = [
     ("애플", "AAPL"), ("엔비디아", "NVDA"), ("테슬라", "TSLA"),
@@ -287,7 +376,6 @@ with search_col:
         value=st.session_state["selected_ticker_input"]
     ).strip()
 with cmp_col:
-    # [추가 기능 4] 비교 종목 입력
     compare_query = st.text_input(
         "⚖️ 비교 종목 추가 (선택, 예: 000660.KS, NVDA)",
         value=""
@@ -306,17 +394,23 @@ def resolve_ticker(q):
         pass
     return q.upper(), q.upper()
 
+def calculate_rsi(series, window=14):
+    delta = series.diff()
+    gain = delta.clip(lower=0).rolling(window=window).mean()
+    loss = (-delta.clip(upper=0)).rolling(window=window).mean()
+    rs = gain / loss.replace(0, float("nan"))
+    rsi = 100 - (100 / (1 + rs))
+    return float(rsi.iloc[-1]) if not rsi.empty and rsi.iloc[-1] == rsi.iloc[-1] else None
+
 target_ticker, target_name = resolve_ticker(user_query)
 
-ctrl1, ctrl2, ctrl3, ctrl4 = st.columns([1, 1, 1, 1])
+ctrl1, ctrl2, ctrl3 = st.columns([1, 1, 1])
 with ctrl1:
     chart_type = st.selectbox("차트 종류", ["캔들스틱", "라인", "영역(Area)"])
 with ctrl2:
     period = st.selectbox("기간", ["5d", "1mo", "3mo", "6mo", "1y", "2y", "5y"], index=2)
 with ctrl3:
     show_ma = st.checkbox("이동평균선 (MA5/20)", value=True)
-with ctrl4:
-    st.write("")  # 간격 맞춤
 
 curr, diff, pct, df = get_market_data(target_ticker, period=period)
 if df is not None and not df.empty:
@@ -324,7 +418,6 @@ if df is not None and not df.empty:
     with m_col:
         st.metric(f"{target_name} ({target_ticker})", f"{curr:,.2f}", f"{diff:+,.2f} ({pct:+.2f}%)")
     with dl_col:
-        # [추가 기능 5] CSV 다운로드 버튼
         csv_data = df.to_csv().encode("utf-8-sig")
         st.download_button(
             label="📥 주가 데이터 CSV 저장",
@@ -334,7 +427,6 @@ if df is not None and not df.empty:
             use_container_width=True
         )
 
-    # 비교 종목이 입력된 경우 → 두 종목 수익률(%) 비교 차트 표시
     if compare_query:
         cmp_ticker, cmp_name = resolve_ticker(compare_query)
         _, _, _, cmp_df = get_market_data(cmp_ticker, period=period)
@@ -347,11 +439,8 @@ if df is not None and not df.empty:
             fig_cmp.update_layout(
                 title=f"기간 내 수익률(%) 비교: {target_ticker} vs {cmp_ticker}",
                 yaxis_title="시작일 대비 등락률 (%)",
-                template="plotly_dark",
-                height=440,
-                margin=dict(l=10, r=10, t=40, b=10),
-                paper_bgcolor="#11161F",
-                plot_bgcolor="#11161F",
+                template="plotly_dark", height=440, margin=dict(l=10, r=10, t=40, b=10),
+                paper_bgcolor="#11161F", plot_bgcolor="#11161F",
             )
             st.plotly_chart(fig_cmp, use_container_width=True, config={"displaylogo": False})
         else:
@@ -361,20 +450,16 @@ if df is not None and not df.empty:
         if chart_type == "캔들스틱":
             fig.add_trace(go.Candlestick(
                 x=df.index, open=df["Open"], high=df["High"], low=df["Low"], close=df["Close"],
-                name=target_ticker,
-                increasing_line_color="#FF4B4B",
-                decreasing_line_color="#3B82F6"
+                name=target_ticker, increasing_line_color="#FF4B4B", decreasing_line_color="#3B82F6"
             ))
         elif chart_type == "라인":
             fig.add_trace(go.Scatter(
-                x=df.index, y=df["Close"], mode="lines", name=target_ticker,
-                line=dict(color="#38BDF8", width=2)
+                x=df.index, y=df["Close"], mode="lines", name=target_ticker, line=dict(color="#38BDF8", width=2)
             ))
         else:
             fig.add_trace(go.Scatter(
                 x=df.index, y=df["Close"], mode="lines", name=target_ticker,
-                line=dict(color="#38BDF8", width=2),
-                fill="tozeroy", fillcolor="rgba(56,189,248,0.15)"
+                line=dict(color="#38BDF8", width=2), fill="tozeroy", fillcolor="rgba(56,189,248,0.15)"
             ))
 
         if show_ma and len(df) >= 5:
@@ -385,16 +470,10 @@ if df is not None and not df.empty:
             fig.add_trace(go.Scatter(x=df.index, y=df["MA20"], mode="lines", name="MA20", line=dict(color="#A78BFA", width=1.2)))
 
         fig.update_layout(
-            template="plotly_dark",
-            height=480,
-            margin=dict(l=10, r=10, t=20, b=10),
-            xaxis_rangeslider_visible=False,
-            paper_bgcolor="#11161F",
-            plot_bgcolor="#11161F",
-            dragmode="drawline",
-            newshape=dict(line_color="#FACC15", line_width=2),
+            template="plotly_dark", height=480, margin=dict(l=10, r=10, t=20, b=10),
+            xaxis_rangeslider_visible=False, paper_bgcolor="#11161F", plot_bgcolor="#11161F",
+            dragmode="drawline", newshape=dict(line_color="#FACC15", line_width=2),
         )
-
         plotly_config = {
             "modeBarButtonsToAdd": [
                 "drawline", "drawopenpath", "drawclosedpath",
@@ -404,6 +483,29 @@ if df is not None and not df.empty:
         }
         st.plotly_chart(fig, use_container_width=True, config=plotly_config)
         st.caption("💡 팁: 차트 위에서 **마우스를 드래그하면 추세선**이 그려지며, 오른쪽 위 툴바에서 사각형·원·지우개를 쓸 수 있습니다.")
+
+    # 기간 내 핵심 통계 요약 카드 (최고가, 최저가, 평균가, 기간 수익률, RSI)
+    period_high = float(df["High"].max())
+    period_low = float(df["Low"].min())
+    period_avg = float(df["Close"].mean())
+    period_ret = float((df["Close"].iloc[-1] / df["Close"].iloc[0] - 1) * 100)
+    rsi_val = calculate_rsi(df["Close"]) if len(df) >= 15 else None
+
+    s1, s2, s3, s4, s5 = st.columns(5)
+    with s1:
+        st.metric(f"{period} 최고가", f"{period_high:,.2f}")
+    with s2:
+        st.metric(f"{period} 최저가", f"{period_low:,.2f}")
+    with s3:
+        st.metric(f"{period} 평균가", f"{period_avg:,.2f}")
+    with s4:
+        st.metric(f"{period} 누적 수익률", f"{period_ret:+.2f}%")
+    with s5:
+        if rsi_val is not None:
+            rsi_state = "과매수" if rsi_val >= 70 else ("과매도" if rsi_val <= 30 else "중립")
+            st.metric("RSI (14일)", f"{rsi_val:.1f}", rsi_state)
+        else:
+            st.metric("RSI (14일)", "-", "데이터 부족")
 else:
     st.warning(f"'{user_query}' 데이터를 찾을 수 없습니다. 정확한 영문 회사명 또는 티커(예: 한국 `.KS`/`.KQ`, 일본 `.T`, 홍콩 `.HK`)를 입력해 보세요.")
 
