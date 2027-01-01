@@ -19,7 +19,7 @@ def show_login():
     with center:
         with st.container(border=True):
             st.title("📈 MacroPulse AI")
-            st.caption("글로벌 실시간 티커 · 멀티 캔들 차트 · 핵심 경제 브리핑")
+            st.caption("글로벌 실시간 티커 · 멀티 캔들 차트 · AI 시장 흐름 브리핑")
             st.divider()
             user_id = st.text_input("아이디", placeholder="user")
             user_pw = st.text_input("비밀번호", type="password", placeholder="1234")
@@ -162,71 +162,59 @@ st.markdown(f"""
 head_left, head_right = st.columns([4, 1], vertical_alignment="center")
 with head_left:
     st.title("📈 MacroPulse AI")
-    st.caption("전 세계 주식 캔들·추세선 차트 & 시장 연관성 핵심 뉴스 브리핑 (투자 권유 아님 · 참고용 데이터)")
+    st.caption("글로벌 주식 캔들·추세선 차트 & AI 시장 키워드 브리핑 (투자 권유 아님 · 참고용 데이터)")
 with head_right:
     if st.button("로그아웃", use_container_width=True):
         st.session_state["logged_in"] = False
         st.rerun()
 
-# 6. RSS 뉴스 수집 (구글 로고 제외, 실제 기사 이미지 우선 추출)
+# 6. 안전한 뉴스 헤드라인 수집 (이미지·본문 제외, 제목·출처·원문 링크만)
 @st.cache_data(ttl=300)
-def fetch_rss_news(rss_urls, count=7):
+def fetch_safe_headlines(query, count=8):
+    encoded = urllib.parse.quote(query)
+    url = f"https://news.google.com/rss/search?q={encoded}&hl=ko&gl=KR&ceid=KR:ko"
+    feed = feedparser.parse(url)
     items = []
     seen = set()
-    for source_name, url in rss_urls:
-        feed = feedparser.parse(url)
-        for entry in feed.entries:
-            title = re.sub(r"\s*-\s*[^-]+$", "", entry.title).strip()
-            if title in seen:
-                continue
-            seen.add(title)
-            
-            img_url = None
-            if hasattr(entry, "media_content") and entry.media_content:
-                candidate = entry.media_content[0].get("url", "")
-                if candidate and "google" not in candidate.lower():
-                    img_url = candidate
-            if not img_url and hasattr(entry, "enclosures") and entry.enclosures:
-                for enc in entry.enclosures:
-                    href = enc.get("href", "")
-                    if href and "google" not in href.lower():
-                        img_url = href
-                        break
-            if not img_url and "summary" in entry:
-                match = re.search(r'<img[^>]+src="([^"]+)"', entry.summary)
-                if match and "google" not in match.group(1).lower():
-                    img_url = match.group(1)
-
-            pub = entry.get("published", "")[:16]
-            items.append({
-                "title": title,
-                "link": entry.link,
-                "source": source_name,
-                "published": pub,
-                "image": img_url
-            })
-            if len(items) >= count:
-                return items
+    for entry in feed.entries:
+        raw_title = entry.title
+        # "제목 - 언론사" 형태 분리
+        parts = raw_title.rsplit(" - ", 1)
+        title = parts[0].strip()
+        source = parts[1].strip() if len(parts) > 1 else "언론사 원문"
+        if title in seen:
+            continue
+        seen.add(title)
+        pub = entry.get("published", "")[:16]
+        items.append({
+            "title": title,
+            "source": source,
+            "link": entry.link,
+            "published": pub
+        })
+        if len(items) >= count:
+            break
     return items
 
-def run_ai_brief(category_name, news_items):
+def run_ai_market_synthesis(category_name, news_items):
     api_key = st.secrets.get("GEMINI_API_KEY", "")
     if not api_key:
-        return "⚠️ Streamlit 설정(Secrets)에 `GEMINI_API_KEY`를 등록하면 자동 AI 요약이 활성화됩니다."
+        return "⚠️ Streamlit 설정(Secrets)에 `GEMINI_API_KEY`를 등록하면 자동 AI 분석이 활성화됩니다."
     genai.configure(api_key=api_key)
     model = genai.GenerativeModel("gemini-2.5-flash")
-    titles = "\n".join([f"{i+1}. [{n['source']}] {n['title']}" for i, n in enumerate(news_items[:6])])
+    titles = "\n".join([f"- {n['title']}" for n in news_items[:8]])
     prompt = f"""
-너는 한국경제·매일경제 수준의 시장 분석 AI야. 아래 [{category_name}] 최신 기사들 중 **주식/금융 시장과 연관성이 높은 핵심 이슈만** 추려서 투자자가 방향성을 파악할 수 있게 정리해 줘.
-(특정 종목 매수/매도 추천은 절대 금지)
+너는 거시경제 및 금융 데이터 분석 AI야. 아래 [{category_name}] 분야의 최신 헤드라인 목록을 **종합 분석**해서 시장의 큰 흐름만 도출해 줘.
+(주의: 개별 기사를 그대로 옮겨 적지 말고, 특정 종목의 매수/매도 추천도 절대 하지 마.)
 
-[기사 목록]
+[헤드라인 목록]
 {titles}
 
 [출력 형식]
-- **오늘의 핵심 흐름 (2줄 요약)**
-- **시장 영향도:** 호재 / 악재 / 중립
-- **주목할 섹터·지표:** 관련 산업, 환율, 금리 등 1~2줄
+1. **핵심 키워드 3가지:** (#키워드 형태)
+2. **종합 시장 흐름:** 전체 이슈가 시사하는 방향성 2줄 요약
+3. **시장 감성 온도:** 긍정 / 부정 / 중립 (이유 1줄)
+4. **주목할 섹터 및 지표:** 연관 산업, 환율, 금리 등 체크포인트
 """
     return model.generate_content(prompt).text
 
@@ -323,43 +311,27 @@ else:
 
 st.divider()
 
-# 9. 하단 뉴스 브리핑 (실제 언론사 이미지 포함)
-st.subheader("📰 시장 핵심 뉴스 브리핑")
+# 9. 하단 AI 시장 이슈 브리핑 (이미지·본문 복제 없는 원문 링크형)
+st.subheader("📰 시장 핵심 이슈 브리핑 (원문 이동형)")
 tab_econ, tab_policy, tab_pol = st.tabs(["💰 경제·증시", "🏛️ 정책·금리", "🗳️ 정치·대외"])
 
 categories = [
-    (tab_econ, "경제·증시", [
-        ("매일경제", "https://www.mk.co.kr/rss/30100041/"),
-        ("한국경제", "https://www.hankyung.com/feed/finance"),
-        ("구글경제", f"https://news.google.com/rss/search?q={urllib.parse.quote('코스피 증시 환율 반도체')}&hl=ko&gl=KR&ceid=KR:ko"),
-    ]),
-    (tab_policy, "정책·금리", [
-        ("매일경제", "https://www.mk.co.kr/rss/30000001/"),
-        ("한국경제", "https://www.hankyung.com/feed/economy"),
-        ("구글정책", f"https://news.google.com/rss/search?q={urllib.parse.quote('한국은행 금리 정부 경제정책')}&hl=ko&gl=KR&ceid=KR:ko"),
-    ]),
-    (tab_pol, "정치·대외", [
-        ("한국경제", "https://www.hankyung.com/feed/politics"),
-        ("구글정치", f"https://news.google.com/rss/search?q={urllib.parse.quote('국회 경제법안 관세 무역')}&hl=ko&gl=KR&ceid=KR:ko"),
-    ]),
+    (tab_econ, "경제·증시", "코스피 증시 환율 반도체"),
+    (tab_policy, "정책·금리", "한국은행 금리 정부 경제정책"),
+    (tab_pol, "정치·대외", "국회 경제법안 관세 무역"),
 ]
 
-for tab, cat_name, urls in categories:
+for tab, cat_name, query in categories:
     with tab:
-        news_list = fetch_rss_news(urls, count=7)
-        if st.button(f"🤖 [{cat_name}] AI 핵심 요약 보기", key=f"ai_{cat_name}", type="primary", use_container_width=True):
-            with st.spinner("시장 연관성 높은 이슈를 분석 중입니다..."):
-                st.info(run_ai_brief(cat_name, news_list))
+        news_list = fetch_safe_headlines(query, count=8)
+        if st.button(f"🤖 [{cat_name}] AI 종합 흐름 분석 보기", key=f"ai_{cat_name}", type="primary", use_container_width=True):
+            with st.spinner("주요 헤드라인의 시장 흐름을 종합 분석 중입니다..."):
+                st.info(run_ai_market_synthesis(cat_name, news_list))
 
         for item in news_list:
             with st.container(border=True):
-                if item["image"]:
-                    img_col, txt_col = st.columns([1, 4], vertical_alignment="center")
-                    with img_col:
-                        st.image(item["image"], use_container_width=True)
-                    with txt_col:
-                        st.markdown(f"**[{item['title']}]({item['link']})**")
-                        st.caption(f"🏷️ {item['source']}  ·  🕒 {item['published']}")
-                else:
-                    st.markdown(f"**[{item['title']}]({item['link']})**")
-                    st.caption(f"🏷️ {item['source']}  ·  🕒 {item['published']}")
+                st.markdown(f"**[{item['title']}]({item['link']})**")
+                st.caption(f"출처: {item['source']}  ·  {item['published']}  ·  클릭 시 원문 기사 이동")
+
+st.divider()
+st.caption("※ 본 서비스는 투자 권유·자문을 목적으로 하지 않으며, 공개된 시장 데이터와 뉴스 헤드라인을 바탕으로 한 참고용 정보 도구입니다. 모든 기사 저작권은 해당 언론사에 있습니다.")
