@@ -5,6 +5,7 @@ import yfinance as yf
 import plotly.graph_objects as go
 import pandas as pd
 from datetime import date, datetime
+from deep_translator import GoogleTranslator
 
 # 1. 페이지 기본 설정
 st.set_page_config(page_title="MacroPulse AI | 통합 대시보드", page_icon="📊", layout="wide")
@@ -63,7 +64,7 @@ def show_login():
     with center:
         with st.container(border=True):
             st.title("📊 MacroPulse AI")
-            st.caption("글로벌 주요 경제 수치 · 공공기관 브리핑 · 분/시간 차트 · 종목별 소통방")
+            st.caption("글로벌 주요 경제 수치 · 한/미/일 브리핑 · AI 업종 리포팅 · 소통방")
             st.divider()
             user_id = st.text_input("아이디", placeholder="user")
             user_pw = st.text_input("비밀번호", type="password", placeholder="1234")
@@ -81,7 +82,7 @@ if not st.session_state["logged_in"]:
     show_login()
     st.stop()
 
-# 3. 사이드바: 환율 계산기 & 나만의 메모장
+# 3. 사이드바: 환율 계산기 + 메모장 + AI 업종·추세 리포팅
 with st.sidebar:
     st.header("🧮 간단 환율 계산기")
     krw_input = st.number_input("금액 입력 (원, KRW)", min_value=0, value=1000000, step=100000)
@@ -109,7 +110,7 @@ with st.sidebar:
     memo_text = st.text_area(
         "체크할 일정이나 아이디어를 기록하세요",
         value=st.session_state["invest_memo"],
-        height=140,
+        height=130,
         placeholder="예: 금통위 이후 환율 흐름 체크"
     )
     st.session_state["invest_memo"] = memo_text
@@ -120,6 +121,37 @@ with st.sidebar:
         mime="text/plain",
         use_container_width=True
     )
+
+    st.divider()
+    st.header("🤖 AI 업종·추세 리포팅")
+    curr_sym = st.session_state.get("selected_ticker_input", "AAPL")
+    try:
+        info = yf.Ticker(curr_sym).info
+        sector = info.get("sector") or "글로벌/지수/자산"
+        industry = info.get("industry") or "일반 시장"
+        df_rep = yf.Ticker(curr_sym).history(period="3mo")
+        if df_rep is not None and len(df_rep) >= 20:
+            c_now = df_rep["Close"].iloc[-1]
+            ma5 = df_rep["Close"].rolling(5).mean().iloc[-1]
+            ma20 = df_rep["Close"].rolling(20).mean().iloc[-1]
+            ret_1m = (c_now / df_rep["Close"].iloc[-20] - 1) * 100
+            if c_now >= ma5 >= ma20:
+                outlook = "📈 **상승 우위 (강세 흐름)**"
+                comment = f"단기(5일)·중기(20일) 이평선 위에서 움직이고 있어 **{sector}** 업종 내 모멘텀이 양호합니다."
+            elif c_now >= ma20:
+                outlook = "🌤️ **완만한 상승·보합**"
+                comment = f"20일선 지지력을 유지 중이며 **{sector}** 관련 수급 유입 여부를 점검할 구간입니다."
+            else:
+                outlook = "⚠️ **단기 조정·관망 우위**"
+                comment = f"중기 이평선 아래에 위치해 **{sector}** 업종의 반등 신호를 확인하며 접근할 구간입니다."
+            st.markdown(f"**대상:** `{curr_sym}` ({sector})")
+            st.caption(f"세부 업종: {industry}")
+            st.info(f"{outlook}\n\n{comment}\n\n*최근 약 1개월 등락률: **{ret_1m:+.2f}%***")
+            st.caption("※ 데이터 기반 참고용 AI 리포팅이며 투자 권유가 아닙니다.")
+        else:
+            st.caption("차트 데이터를 충분히 불러온 뒤 표시됩니다.")
+    except Exception:
+        st.caption(f"`{curr_sym}` 업종 정보를 불러오는 중입니다.")
 
     st.divider()
     if st.button("로그아웃", use_container_width=True):
@@ -262,17 +294,17 @@ with perf_col:
 st.divider()
 
 # ==========================================
-# [구역 2] 중간: 공공기관/언론 브리핑 + 회계 입력기 + 종목·분야별 소통 라운지
+# [구역 2] 중간: 공공기관/한·미·일 뉴스 + 회계 입력기 + 종목·분야별 소통 라운지
 # ==========================================
 tab_news, tab_acct, tab_chat = st.tabs([
-    "🏛️ 공공기관 · 언론 브리핑",
+    "🏛️ 공공기관 · 한/미/일 뉴스",
     "🧾 회계 분류 · 콤마 숫자 입력기",
     "💬 종목·분야별 소통 라운지"
 ])
 
-# 탭 1: 공공기관 및 신문사 브리핑
+# 탭 1: 한국 공공기관 + 한국 신문사 + 미국/일본 뉴스 (자동 번역 지원)
 with tab_news:
-    news_filter = st.text_input("🔎 브리핑 키워드 필터 (예: 금리, 물가, 환율, 반도체)", value="").strip()
+    news_filter = st.text_input("🔎 한국 브리핑 키워드 필터 (예: 금리, 물가, 환율, 반도체)", value="").strip()
     IMG_MAP = {
         "한국은행": "https://images.unsplash.com/photo-1541354329998-f4d9a9f9297f?w=400&q=80",
         "통계청": "https://images.unsplash.com/photo-1551288049-bebda4e38f71?w=400&q=80",
@@ -302,7 +334,39 @@ with tab_news:
                 break
         return items
 
-    t_bok, t_kostat, t_fss, t_press = st.tabs(["🏦 한국은행", "📊 통계청", "🛡️ 금융감독원", "📰 여러 신문사"])
+    @st.cache_data(ttl=300)
+    def fetch_global_news(query, hl, gl, ceid, count=6):
+        encoded = urllib.parse.quote(query)
+        url = f"https://news.google.com/rss/search?q={encoded}&hl={hl}&gl={gl}&ceid={ceid}"
+        feed = feedparser.parse(url)
+        items = []
+        seen = set()
+        for entry in feed.entries:
+            parts = entry.title.rsplit(" - ", 1)
+            title = parts[0].strip()
+            source = parts[1].strip() if len(parts) > 1 else "Global Source"
+            if title in seen:
+                continue
+            seen.add(title)
+            items.append({
+                "title": title, "source": source,
+                "link": entry.link, "published": entry.get("published", "")[:16]
+            })
+            if len(items) >= count:
+                break
+        return items
+
+    @st.cache_data(ttl=3600)
+    def translate_to_ko(text, src_lang):
+        try:
+            return GoogleTranslator(source=src_lang, target="ko").translate(text)
+        except Exception:
+            return text
+
+    t_bok, t_kostat, t_fss, t_press, t_us, t_jp = st.tabs([
+        "🏦 한국은행", "📊 통계청", "🛡️ 금융감독원", "📰 한국 신문사", "🇺🇸 미국 뉴스", "🇯🇵 일본 뉴스"
+    ])
+
     for tab, query, img_url in [
         (t_bok, "한국은행 기준금리 통화신용정책 경제전망 보도자료", IMG_MAP["한국은행"]),
         (t_kostat, "통계청 OR 국가데이터처 소비자물가 고용동향 산업활동동향", IMG_MAP["통계청"]),
@@ -321,6 +385,28 @@ with tab_news:
                     with txt_col:
                         st.markdown(f"**[{item['title']}]({item['link']})**")
                         st.caption(f"출처: {item['source']}  ·  {item['published']}  ·  클릭 시 원문 이동")
+
+    with t_us:
+        auto_tr_us = st.checkbox("🌐 영어 제목 한국어로 자동 번역하기", value=True, key="tr_us")
+        us_news = fetch_global_news("US stock market economy Fed inflation", "en-US", "US", "US:en", count=6)
+        for item in us_news:
+            display_title = translate_to_ko(item["title"], "en") if auto_tr_us else item["title"]
+            with st.container(border=True):
+                st.markdown(f"**[{display_title}]({item['link']})**")
+                if auto_tr_us:
+                    st.caption(f"원문: {item['title']}")
+                st.caption(f"출처: {item['source']}  ·  {item['published']}  ·  클릭 시 원문 이동")
+
+    with t_jp:
+        auto_tr_jp = st.checkbox("🌐 일본어 제목 한국어로 자동 번역하기", value=True, key="tr_jp")
+        jp_news = fetch_global_news("日本 経済 株式 日銀 為替", "ja", "JP", "JP:ja", count=6)
+        for item in jp_news:
+            display_title = translate_to_ko(item["title"], "ja") if auto_tr_jp else item["title"]
+            with st.container(border=True):
+                st.markdown(f"**[{display_title}]({item['link']})**")
+                if auto_tr_jp:
+                    st.caption(f"원문: {item['title']}")
+                st.caption(f"출처: {item['source']}  ·  {item['published']}  ·  클릭 시 원문 이동")
 
 # 탭 2: 회계 분류 및 천 단위 콤마 숫자 입력기
 with tab_acct:
