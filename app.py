@@ -9,12 +9,43 @@ from datetime import date, datetime
 # 1. 페이지 기본 설정
 st.set_page_config(page_title="MacroPulse AI | 통합 대시보드", page_icon="📊", layout="wide")
 
-# 서버 공용 저장소 (모든 접속자가 함께 보는 소통방 & 회계 장부)
+# 서버 공용 저장소 (분야·종목별 멀티 소통방)
 @st.cache_resource
-def get_shared_chat():
-    return [
-        {"user": "관리자", "time": "2027-01-02 01:00", "msg": "MacroPulse AI 소통방에 오신 것을 환영합니다! 자유롭게 시장 의견을 나눠보세요."}
-    ]
+def get_shared_rooms():
+    return {
+        "전체·거시경제": {
+            "category": "거시경제/금리",
+            "creator": "관리자",
+            "desc": "금리, 환율, 물가, 한은·연준 일정 이야기방",
+            "messages": [
+                {"user": "관리자", "time": "2027-01-02 01:00", "msg": "거시경제와 금리·환율 흐름에 대해 자유롭게 의견을 나눠보세요."}
+            ]
+        },
+        "삼성전자 (005930)": {
+            "category": "국내주식",
+            "creator": "관리자",
+            "desc": "삼성전자 실적, 반도체 업황, 수급 소통방",
+            "messages": [
+                {"user": "관리자", "time": "2027-01-02 01:00", "msg": "삼성전자 및 국내 반도체 관련 소식을 공유하는 방입니다."}
+            ]
+        },
+        "엔비디아 (NVDA)": {
+            "category": "해외주식",
+            "creator": "관리자",
+            "desc": "엔비디아 및 글로벌 AI 인프라 종목 소통방",
+            "messages": [
+                {"user": "관리자", "time": "2027-01-02 01:00", "msg": "미국 빅테크와 AI 반도체 이슈를 함께 이야기해 보세요."}
+            ]
+        },
+        "비트코인 (BTC)": {
+            "category": "가상자산",
+            "creator": "관리자",
+            "desc": "비트코인 및 가상자산 시황 소통방",
+            "messages": [
+                {"user": "관리자", "time": "2027-01-02 01:00", "msg": "가상자산 시장 흐름과 거시 지표 연관성을 논의하는 방입니다."}
+            ]
+        },
+    }
 
 # 2. 로그인 화면 (APP_USER / APP_PASSWORD 기반)
 if "logged_in" not in st.session_state:
@@ -32,7 +63,7 @@ def show_login():
     with center:
         with st.container(border=True):
             st.title("📊 MacroPulse AI")
-            st.caption("글로벌 주요 경제 수치 · 공공기관 브리핑 · 분/시간 차트 · 소통방")
+            st.caption("글로벌 주요 경제 수치 · 공공기관 브리핑 · 분/시간 차트 · 종목별 소통방")
             st.divider()
             user_id = st.text_input("아이디", placeholder="user")
             user_pw = st.text_input("비밀번호", type="password", placeholder="1234")
@@ -231,12 +262,12 @@ with perf_col:
 st.divider()
 
 # ==========================================
-# [구역 2] 중간: 공공기관/언론 브리핑 + 회계 입력기 + 소통방
+# [구역 2] 중간: 공공기관/언론 브리핑 + 회계 입력기 + 종목·분야별 소통 라운지
 # ==========================================
 tab_news, tab_acct, tab_chat = st.tabs([
     "🏛️ 공공기관 · 언론 브리핑",
     "🧾 회계 분류 · 콤마 숫자 입력기",
-    "💬 실시간 소통방"
+    "💬 종목·분야별 소통 라운지"
 ])
 
 # 탭 1: 공공기관 및 신문사 브리핑
@@ -303,7 +334,6 @@ with tab_acct:
         acct_item = st.text_input("항목명", placeholder="예: 현금, 대출금, 배당수익, 식비")
     with c3:
         raw_amount = st.text_input("금액 입력 (숫자 또는 콤마 포함)", value="1000000")
-        # 숫자만 추출해서 정확한 콤마 포맷으로 미리보기
         digits_only = "".join(ch for ch in raw_amount if ch.isdigit())
         parsed_num = int(digits_only) if digits_only else 0
         st.caption(f"자동 포맷: **{parsed_num:,}원**")
@@ -326,7 +356,6 @@ with tab_acct:
         df_acct = pd.DataFrame(st.session_state["acct_ledger"])
         st.dataframe(df_acct[["일자", "분류", "항목", "금액(표기)"]], use_container_width=True, hide_index=True)
 
-        # 분류별 합계 요약
         summary = df_acct.groupby("분류")["금액(숫자)"].sum()
         s_cols = st.columns(5)
         for col, cat in zip(s_cols, ["자산", "부채", "자본", "수익", "비용"]):
@@ -349,32 +378,84 @@ with tab_acct:
     else:
         st.info("아직 입력된 회계 항목이 없습니다. 위에서 분류·항목·금액을 추가해 보세요.")
 
-# 탭 3: 실시간 소통방
+# 탭 3: 종목·분야별 멀티 소통방 (직접 방 개설 및 선택 입장)
 with tab_chat:
-    st.subheader("💬 MacroPulse 실시간 소통방")
-    st.caption("접속한 모든 사용자와 실시간으로 경제·증시 의견을 나눌 수 있는 공간입니다.")
+    st.subheader("💬 종목 · 분야별 소통 라운지")
+    st.caption("원하는 분야·종목 방을 직접 만들거나, 이미 열린 방에 들어가 소통하세요.")
 
-    shared_chat = get_shared_chat()
-    chat_container = st.container(height=300, border=True)
-    with chat_container:
-        for msg in shared_chat:
-            st.markdown(f"**{msg['user']}** *({msg['time']})*  \n{msg['msg']}")
-            st.divider()
+    shared_rooms = get_shared_rooms()
+    room_categories = ["전체", "국내주식", "해외주식", "거시경제/금리", "가상자산", "부동산/채권", "자유주제"]
 
-    with st.form("chat_form", clear_on_submit=True):
-        fc1, fc2 = st.columns([1, 3])
-        with fc1:
-            nickname = st.text_input("닉네임", value="익명", max_chars=15)
-        with fc2:
-            new_msg = st.text_input("메시지 입력", placeholder="오늘 시장 흐름에 대한 의견을 남겨보세요.")
-        submitted = st.form_submit_button("전송", type="primary", use_container_width=True)
-        if submitted and new_msg.strip():
-            shared_chat.append({
-                "user": nickname.strip() or "익명",
-                "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
-                "msg": new_msg.strip()
-            })
-            st.rerun()
+    with st.expander("➕ 새 종목·분야 방 만들기"):
+        with st.form("create_room_form", clear_on_submit=True):
+            rc1, rc2, rc3 = st.columns([1.2, 1, 1.5])
+            with rc1:
+                new_room_name = st.text_input("방 이름 (종목명/티커 등)", placeholder="예: SK하이닉스 (000660), 테슬라")
+            with rc2:
+                new_room_cat = st.selectbox("분야 선택", room_categories[1:])
+            with rc3:
+                new_room_desc = st.text_input("방 한 줄 소개", placeholder="예: 실적 발표와 업황 정보 공유")
+            new_room_creator = st.text_input("개설자 닉네임", value="익명", max_chars=15)
+            create_btn = st.form_submit_button("방 개설하기", type="primary", use_container_width=True)
+            if create_btn:
+                r_name = new_room_name.strip()
+                if not r_name:
+                    st.warning("방 이름을 입력해 주세요.")
+                elif r_name in shared_rooms:
+                    st.warning("이미 같은 이름의 방이 존재합니다. 아래 목록에서 입장해 주세요.")
+                else:
+                    shared_rooms[r_name] = {
+                        "category": new_room_cat,
+                        "creator": new_room_creator.strip() or "익명",
+                        "desc": new_room_desc.strip() or f"{new_room_cat} 관련 자유 소통방",
+                        "messages": [
+                            {"user": "시스템", "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                             "msg": f"'{new_room_creator.strip() or '익명'}'님이 [{new_room_cat}] 방을 개설했습니다."}
+                        ]
+                    }
+                    st.success(f"'{r_name}' 방이 개설되었습니다!")
+                    st.rerun()
+
+    f_col, r_col = st.columns([1, 2])
+    with f_col:
+        selected_cat_filter = st.selectbox("📂 분야별 보기", room_categories, index=0)
+    filtered_room_names = [
+        name for name, info in shared_rooms.items()
+        if selected_cat_filter == "전체" or info["category"] == selected_cat_filter
+    ]
+
+    if not filtered_room_names:
+        st.info("해당 분야에 아직 개설된 방이 없습니다. 위에서 새 방을 만들어 보세요!")
+    else:
+        with r_col:
+            active_room_name = st.selectbox(
+                "🚪 입장할 방 선택",
+                filtered_room_names,
+                format_func=lambda n: f"[{shared_rooms[n]['category']}] {n} ({len(shared_rooms[n]['messages'])}개)"
+            )
+
+        active_room = shared_rooms[active_room_name]
+        st.info(f"**[{active_room['category']}] {active_room_name}** — {active_room['desc']} *(개설: {active_room['creator']})*")
+
+        chat_box = st.container(height=300, border=True)
+        with chat_box:
+            for msg in active_room["messages"]:
+                st.markdown(f"**{msg['user']}** *({msg['time']})*  \n{msg['msg']}")
+                st.divider()
+
+        with st.form(f"msg_form_{active_room_name}", clear_on_submit=True):
+            mc1, mc2 = st.columns([1, 3])
+            with mc1:
+                nickname = st.text_input("닉네임", value="익명", max_chars=15, key=f"nick_{active_room_name}")
+            with mc2:
+                new_msg = st.text_input("메시지 입력", placeholder=f"'{active_room_name}' 방에 의견을 남겨보세요.", key=f"txt_{active_room_name}")
+            if st.form_submit_button("전송", type="primary", use_container_width=True) and new_msg.strip():
+                active_room["messages"].append({
+                    "user": nickname.strip() or "익명",
+                    "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                    "msg": new_msg.strip()
+                })
+                st.rerun()
 
 st.divider()
 
@@ -446,7 +527,6 @@ def calculate_rsi(series, window=14):
 
 target_ticker, target_name = resolve_ticker(user_query)
 
-# 분 / 시간 / 일 / 주 / 월 단위 선택
 interval_map = {
     "1분봉 (최근 5일)": ("1m", "5d"),
     "5분봉 (최근 5일)": ("5m", "5d"),
